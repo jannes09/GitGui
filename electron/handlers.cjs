@@ -41,7 +41,7 @@ function run(repo, args, opts = {}) {
     child.on('close', (code) => {
       const stdout = Buffer.concat(out).toString('utf8');
       const stderr = Buffer.concat(err).toString('utf8');
-      if ((opts.okCodes || [0]).includes(code)) resolve(opts.binary ? Buffer.concat(out) : stdout);
+      if ((opts.okCodes || [0]).includes(code)) resolve(opts.withCode ? { code, stdout } : opts.binary ? Buffer.concat(out) : stdout);
       else reject(new Error(classifyError((stderr || stdout || `git exited with code ${code}`).trim())));
     });
     child.stdin.on('error', () => {});
@@ -113,6 +113,31 @@ function validateState(s) {
 async function hasHead(repo) {
   const out = await run(repo, ['rev-parse', '--verify', '-q', 'HEAD'], { okCodes: [0, 1] });
   return out.trim().length > 0;
+}
+
+/** The commit a branch, remote branch, tag or hash points at. */
+async function commitOf(repo, ref) {
+  const out = await run(repo, ['rev-parse', '--verify', '-q', `${safeRef(ref)}^{commit}`], { okCodes: [0, 1] });
+  if (!out.trim()) throw new Error(`${ref} was not found`);
+  return out.trim();
+}
+
+/** The commit of a local branch; throws when `name` is not one. */
+async function localBranchCommit(repo, name) {
+  const out = await run(repo, ['rev-parse', '--verify', '-q', `refs/heads/${safeRef(name)}`], { okCodes: [0, 1] });
+  if (!out.trim()) throw new Error(`${name} is not a local branch`);
+  return out.trim();
+}
+
+/** The checked-out branch, or '' on a detached HEAD. */
+async function currentBranch(repo) {
+  return (await run(repo, ['symbolic-ref', '--short', '-q', 'HEAD'], { okCodes: [0, 1] })).trim();
+}
+
+/** Whether commit `a` is part of the history of commit `b` (also true when they are the same commit). */
+async function isAncestor(repo, a, b) {
+  const r = await run(repo, ['merge-base', '--is-ancestor', a, b], { okCodes: [0, 1], withCode: true });
+  return r.code === 0;
 }
 
 // ---- GitHub accounts ----------------------------------------------------
@@ -985,6 +1010,60 @@ const handlers = {
     }
     // tell the UI what happened: a fast-forward creates no merge commit, so it is easy to miss
     return { fastForward: /Fast-forward/.test(out), upToDate: /Already up to date/.test(out), conflicts: false };
+  },
+
+  // Replays the commits of local branch `branch` on top of `onto` (a branch, remote branch, tag or commit), like
+  // `git rebase`. A branch that is not checked out is checked out first (git does that itself). It stops on
+  // conflicts the way merge does, and the banner then offers Continue / Skip / Abort. With `autostash` uncommitted
+  // changes are set aside first and put back when the rebase is done (or aborted); without it git refuses to start
+  // while there are any.
+  async rebase({ repo, branch, onto, autostash }) {
+    assertRepo(repo);
+    const before = await localBranchCommit(repo, branch);
+    await commitOf(repo, onto); // a clear message for a name that does not exist
+    const args = ['rebase', ...(autostash ? ['--autostash'] : []), safeRef(onto)];
+    if ((await currentBranch(repo)) !== branch) args.push(branch);
+    try {
+      await run(repo, args, { literal: false });
+    } catch (e) {
+      return { upToDate: false, ...(await conflictsOrThrow(repo, e)) };
+    }
+    return { conflicts: false, upToDate: (await localBranchCommit(repo, branch)) === before };
+  },
+
+  // Points local branch `branch` at the commit of `to` without touching the working tree. With `fastForwardOnly`
+  // this is "Fast-forward B to A", refused unless every commit of the branch is already in `to`, so nothing is left
+  // behind; the checked-out branch is then moved by `merge --ff-only` so its files follow. Without it this is
+  // "Reset B to this commit", only for a branch that is not checked out (that one has the reset modes instead).
+  async moveBranch({ repo, branch, to, fastForwardOnly }) {
+    assertRepo(repo);
+    const from = await localBranchCommit(repo, branch);
+    const target = await commitOf(repo, to);
+    if (from === target) return { moved: false };
+    const checkedOut = (await currentBranch(repo)) === branch;
+    if (fastForwardOnly) {
+      if (!(await isAncestor(repo, from, target))) {
+        throw new Error(`${branch} has commits that ${to} does not have, so it cannot be fast-forwarded.`);
+      }
+      if (checkedOut) {
+        await run(repo, ['merge', '--ff-only', target]);
+        return { moved: true };
+      }
+    } else if (checkedOut) {
+      throw new Error(`${branch} is checked out: use one of the reset options to move it.`);
+    }
+    // the hash, not the name: `branch -f x origin/y` would also make x track origin/y
+    await run(repo, ['branch', '-f', branch, target]);
+    return { moved: true };
+  },
+
+  // How two commits relate, for the drag and drop menu: whether `a` is already in the history of `b` and the other
+  // way round (both when they are the same commit).
+  async relation({ repo, a, b }) {
+    assertRepo(repo);
+    const [ha, hb] = await Promise.all([commitOf(repo, a), commitOf(repo, b)]);
+    const [aInB, bInA] = await Promise.all([isAncestor(repo, ha, hb), isAncestor(repo, hb, ha)]);
+    return { aInB, bInA };
   },
   async cherryPick({ repo, hash }) {
     assertRepo(repo);

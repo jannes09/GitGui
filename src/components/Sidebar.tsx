@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { acceptsRef, droppedRef, endRefDrag, startRefDrag } from '../dragRefs';
+import type { DragRef, DropTarget } from '../dropActions';
 import { Icon, type IconName } from '../icons';
 import type { PullRequest, RefsData } from '../types';
 import { parseTrack } from '../util';
@@ -35,6 +37,38 @@ interface Props {
   onFocus: (item: SidebarItem) => void;
   onActivate: (item: SidebarItem) => void;
   onContext: (e: React.MouseEvent, item: SidebarItem) => void;
+  /** a dragged branch (from here or from the graph) was dropped on a local or remote branch */
+  onDropRef: (e: React.DragEvent, src: DragRef, target: DropTarget) => void;
+}
+
+/** Drag and drop handlers for a branch row: it can be dragged, and a branch can be dropped on it. */
+function dragProps(ref: DragRef, over: boolean, setOver: (key: string | null) => void, onDropRef: Props['onDropRef']) {
+  const key = ref.kind + ':' + ref.name;
+  return {
+    draggable: true,
+    'data-drop': over ? 'on' : undefined,
+    onDragStart: (e: React.DragEvent) => startRefDrag(e, ref),
+    onDragEnd: () => {
+      endRefDrag();
+      setOver(null);
+    },
+    onDragOver: (e: React.DragEvent) => {
+      if (!acceptsRef(e, ref)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'move';
+      setOver(key);
+    },
+    onDragLeave: (e: React.DragEvent) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
+    },
+    onDrop: (e: React.DragEvent) => {
+      const src = acceptsRef(e, ref) ? droppedRef(e) : null;
+      setOver(null);
+      if (!src) return;
+      e.preventDefault();
+      onDropRef(e, src, ref);
+    },
+  };
 }
 
 function Section({
@@ -64,8 +98,19 @@ function Section({
   );
 }
 
-export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext }: Props) {
+export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext, onDropRef }: Props) {
   const [filter, setFilter] = useState('');
+  // the branch row a dragged branch is over ("branch:name" / "remote:origin/name")
+  const [over, setOver] = useState<string | null>(null);
+  useEffect(() => {
+    const clear = () => setOver(null);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, []);
   const f = filter.trim().toLowerCase();
   const match = (s: string) => !f || s.toLowerCase().includes(f);
 
@@ -99,6 +144,7 @@ export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext }:
           {branches.map((b) => {
             const { ahead, behind } = parseTrack(b.track);
             const item: SidebarItem = { kind: 'branch', name: b.name, hash: b.hash };
+            const ref: DragRef = { kind: 'branch', name: b.name, hash: b.hash };
             return (
               <div
                 key={b.name}
@@ -106,7 +152,8 @@ export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext }:
                 onClick={() => onFocus(item)}
                 onDoubleClick={() => onActivate(item)}
                 onContextMenu={(e) => onContext(e, item)}
-                title={b.upstream ? `${b.name} → ${b.upstream}` : b.name}
+                title={(b.upstream ? `${b.name} → ${b.upstream}` : b.name) + '\nDrag onto another branch or a commit to merge, rebase or reset'}
+                {...dragProps(ref, over === 'branch:' + b.name, setOver, onDropRef)}
               >
                 {b.current ? <Icon name="check" size={13} /> : <span className="sb-gap" />}
                 <span className="sb-name">{b.name}</span>
@@ -124,6 +171,7 @@ export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext }:
               <div className="sb-group">{remote}</div>
               {list.map((r) => {
                 const item: SidebarItem = { kind: 'remote', name: r.name, hash: r.hash };
+                const ref: DragRef = { kind: 'remote', name: r.name, hash: r.hash };
                 return (
                   <div
                     key={r.name}
@@ -131,6 +179,7 @@ export function Sidebar({ refs, prs, onOpenPr, onFocus, onActivate, onContext }:
                     onClick={() => onFocus(item)}
                     onDoubleClick={() => onActivate(item)}
                     onContextMenu={(e) => onContext(e, item)}
+                    {...dragProps(ref, over === 'remote:' + r.name, setOver, onDropRef)}
                   >
                     <span className="sb-name">{r.name.slice(remote.length + 1)}</span>
                     {prs[r.name] && <PrBadge pr={prs[r.name]} onOpen={onOpenPr} />}

@@ -18,6 +18,7 @@ import { basename, parseTrack, samePath } from './util';
 import { createPrUrl, isSafePrUrl, mergedPrNumber, publishedName, pullRequestUrl } from './pullRequests';
 import { forcePushNotice, forcePushText } from './forcePush';
 import { checkoutTargets, resetPrompt } from './remoteCheckout';
+import { dropMenu, type DragRef, type DropAction, type DropTarget, type Relation } from './dropActions';
 import { DEFAULT_REFS_W, MAIN_COLOR_BY_GROUP, WIP_HASH, computeGraph, findMainLines, pinWithWip } from './graph';
 import { PictureSourcesProvider } from './components/AuthorPicture';
 import { SettingsDialog } from './components/SettingsDialog';
@@ -579,7 +580,8 @@ export function App() {
       opts: {
         ok?: string | ((result: unknown) => string);
         log?: boolean;
-        undo?: { label: string; mode?: 'soft' | 'keep'; remap?: () => Record<string, string> | undefined };
+        /** `when`: record the step only for this result (a rebase that stopped half way on conflicts is not one) */
+        undo?: { label: string; mode?: 'soft' | 'keep'; remap?: () => Record<string, string> | undefined; when?: (result: unknown) => boolean };
         /** return true when the failure was handled (e.g. by opening a dialog) so no error toast is shown */
         onError?: (message: string) => boolean;
       } = {},
@@ -592,7 +594,7 @@ export function App() {
         const undo = opts.undo;
         const before = undo ? await call<RepoSnapshot>('snapshot', { repo: root }).catch(() => null) : null;
         const result = await fn();
-        if (undo && before?.head.hash) {
+        if (undo && before?.head.hash && (undo.when?.(result) ?? true)) {
           const after = await call<RepoSnapshot>('snapshot', { repo: root }).catch(() => null);
           if (after && JSON.stringify(after) !== JSON.stringify(before)) {
             const op: UndoOp = { label: undo.label, before, after, mode: undo.mode ?? 'keep', remap: undo.remap?.() };
@@ -900,7 +902,22 @@ export function App() {
 
   // Git refuses to switch when uncommitted changes would be overwritten. Instead of a bare error,
   // offer to stash those changes first (they stay in the stash list and show in the graph).
-  //
+  // Returns false when the error was something else.
+  const offerStash = (msg: string, ref: string, confirm: string, retry: () => void): boolean => {
+    if (!/would be overwritten by checkout/.test(msg)) return false;
+    const files = msg.split('\n').filter((l) => l.startsWith('\t')).map((l) => `• ${l.trim()}`);
+    setConfirm({
+      title: `Can't switch to ${ref} yet`,
+      message:
+        'These files have changes that checking out would overwrite:\n' +
+        (files.length ? files.join('\n') : '• (see the changes panel)') +
+        '\n\nStash them and switch? You can pop the stash afterwards.',
+      confirm,
+      onConfirm: retry,
+    });
+    return true;
+  };
+
   // A remote branch whose local branch of the same name is somewhere else is first asked about: checking the local
   // branch out as it is (what git does) leaves you away from the remote commit, so the choice is to reset it there.
   const doCheckout = (ref: string, kind: 'local' | 'remote' | 'commit', reset = false) => {
@@ -914,22 +931,7 @@ export function App() {
         {
           ok: stashFirst ? `Stashed your changes and checked out ${ref}` : reset ? `Reset ${ref.slice(ref.indexOf('/') + 1)} to ${ref} and checked it out` : `Checked out ${ref}`,
           undo: { label: reset ? `Reset ${ref.slice(ref.indexOf('/') + 1)} to ${ref}` : `Checkout ${ref}` },
-          onError: stashFirst
-            ? undefined
-            : (msg) => {
-                if (!/would be overwritten by checkout/.test(msg)) return false;
-                const files = msg.split('\n').filter((l) => l.startsWith('\t')).map((l) => `• ${l.trim()}`);
-                setConfirm({
-                  title: `Can't switch to ${ref} yet`,
-                  message:
-                    'These files have changes that checking out would overwrite:\n' +
-                    (files.length ? files.join('\n') : '• (see the changes panel)') +
-                    '\n\nStash them and switch? You can pop the stash afterwards.',
-                  confirm: 'Stash & checkout',
-                  onConfirm: () => void run(true),
-                });
-                return true;
-              },
+          onError: stashFirst ? undefined : (msg) => offerStash(msg, ref, 'Stash & checkout', () => void run(true)),
         },
       );
     void run(false);
@@ -975,19 +977,129 @@ export function App() {
     return `${what} stopped: ${n} file${n === 1 ? ' has' : 's have'} conflicts. Resolve them in the changes panel.${c.stashKept ? ' The stash was kept.' : ''}`;
   };
 
+  const mergeText = (name: string, into: string) => (r: unknown) => {
+    const stopped = conflictText('Merge', r);
+    if (stopped) return stopped;
+    const res = r as ConflictOutcome | null;
+    if (res?.upToDate) return `${name} is already merged into ${into}`;
+    if (res?.fastForward) return `Fast-forwarded ${into} to ${name} (no merge commit needed)`;
+    return `Merged ${name} into ${into}`;
+  };
+
   const merge = (name: string) => {
     const into = refs?.current ?? 'the current branch';
     void act('Merging', () => git<ConflictOutcome>('merge', { ref: name }), {
-      ok: (r) => {
-        const stopped = conflictText('Merge', r);
-        if (stopped) return stopped;
-        const res = r as ConflictOutcome | null;
-        if (res?.upToDate) return `${name} is already merged into ${into}`;
-        if (res?.fastForward) return `Fast-forwarded ${into} to ${name} (no merge commit needed)`;
-        return `Merged ${name} into ${into}`;
-      },
+      ok: mergeText(name, into),
       undo: { label: `Merge ${name}` },
     });
+  };
+
+  // Merging into a branch that is not checked out (dropped onto it): check it out first, offering to stash changes in
+  // the way, then merge. One Ctrl+Z undoes both.
+  const mergeInto = (source: string, into: string) => {
+    if (into === refs?.current) return merge(source);
+    const run = (stashFirst: boolean) =>
+      void act(
+        'Checking out and merging',
+        async () => {
+          if (stashFirst) await git('stashPush', { message: `Auto-stash before merging into ${into}` });
+          await git('checkout', { ref: into, kind: 'local' });
+          try {
+            return await git<ConflictOutcome>('merge', { ref: source });
+          } catch (e) {
+            throw new Error(`Checked out ${into}, but merging ${source} failed: ${(e as Error).message}`);
+          }
+        },
+        {
+          ok: mergeText(source, into),
+          undo: { label: `Merge ${source} into ${into}` },
+          onError: stashFirst ? undefined : (msg) => offerStash(msg, into, 'Stash & merge', () => run(true)),
+        },
+      );
+    run(false);
+  };
+
+  // Rebase: replays the branch's own commits on top of `onto` (git checks the branch out if it is not). Git refuses to
+  // start while there are uncommitted changes, so it asks to set them aside first (git's autostash puts them back when
+  // the rebase is done or aborted). A rebase that stops on conflicts goes on in the banner (Continue / Skip / Abort);
+  // only a rebase that finished in one go is put on the undo list, since a half-done one is not a state to go back to.
+  const rebase = (branch: string, onto: string) => {
+    const label = /^[0-9a-f]{40,64}$/.test(onto) ? onto.slice(0, 7) : onto;
+    const pushed = !!remoteOf(branch);
+    const start = (autostash: boolean) =>
+      void act('Rebasing', () => git<ConflictOutcome>('rebase', { branch, onto, autostash }), {
+        ok: (r) => {
+          const stopped = conflictText('Rebase', r);
+          if (stopped) return stopped;
+          if ((r as ConflictOutcome | null)?.upToDate) return `${branch} already has every commit of ${label}`;
+          return `Rebased ${branch} onto ${label}` + (pushed ? `. ${branch} is on the remote too, so pushing it needs Force push.` : '');
+        },
+        undo: { label: `Rebase ${branch} onto ${label}`, when: (r) => !(r as ConflictOutcome | null)?.conflicts },
+      });
+    if (!status?.files.some((f) => !f.untracked)) return start(false);
+    setConfirm({
+      title: 'Rebase with uncommitted changes?',
+      message: `Git can't rebase while there are uncommitted changes. It can set them aside, rebase ${branch} onto ${label}, and put them back afterwards (also when you abort the rebase).`,
+      confirm: 'Set aside & rebase',
+      onConfirm: () => start(true),
+    });
+  };
+
+  // Moving a branch without a merge commit or new commits: fast-forward (only when nothing is left behind), or
+  // pointing a branch that is not checked out at another commit. Both can be undone.
+  const fastForward = (branch: string, to: string) =>
+    void act('Fast-forwarding', () => git('moveBranch', { branch, to, fastForwardOnly: true }), {
+      ok: `Fast-forwarded ${branch} to ${to}`,
+      undo: { label: `Fast-forward ${branch} to ${to}` },
+    });
+  const moveBranchTo = (branch: string, hash: string) =>
+    void act('Moving branch', () => git('moveBranch', { branch, to: hash }), {
+      ok: `Moved ${branch} to ${hash.slice(0, 7)} (Ctrl+Z puts it back)`,
+      undo: { label: `Reset ${branch} to ${hash.slice(0, 7)}` },
+    });
+
+  // Moving the checked-out branch: soft keeps the changes staged, mixed keeps them unstaged, hard throws them away.
+  const resetCurrent = (hash: string, mode: 'soft' | 'mixed' | 'hard') => {
+    const short = hash.slice(0, 7);
+    const go = () => void act('Resetting', () => git('reset', { hash, mode }), { undo: { label: `${cap(mode)} reset to ${short}` } });
+    if (mode !== 'hard') return go();
+    setConfirm({
+      title: `Hard reset to ${short}?`,
+      message: 'The current branch moves to this commit and uncommitted changes are lost. You can undo the move with Ctrl+Z, but not the lost changes.',
+      confirm: 'Hard reset',
+      danger: true,
+      onConfirm: go,
+    });
+  };
+
+  // A branch dragged from the graph or the sidebar and dropped on another branch or a commit: a menu of what can be
+  // done (see src/dropActions.ts), at the drop point. Nothing happens until an item is picked.
+  const dropRef = (e: React.DragEvent, src: DragRef, target: DropTarget) => {
+    const at = { x: e.clientX, y: e.clientY };
+    void (async () => {
+      let rel: Relation;
+      try {
+        rel = await git<Relation>('relation', { a: src.hash, b: target.hash });
+      } catch (err) {
+        return notifyError((err as Error).message);
+      }
+      const m = dropMenu(src, target, refs?.current ?? null, rel);
+      if (m.choices.length === 0) {
+        if (m.note) notify(m.note);
+        return;
+      }
+      setMenu({
+        ...at,
+        items: m.choices.map((c) => ({ label: c.label, disabled: !!c.disabled, title: c.disabled, danger: c.danger, onClick: () => runDrop(c.action) })),
+      });
+    })();
+  };
+  const runDrop = (a: DropAction) => {
+    if (a.type === 'merge') mergeInto(a.source, a.into);
+    else if (a.type === 'rebase') rebase(a.branch, a.onto);
+    else if (a.type === 'fastForward') fastForward(a.branch, a.to);
+    else if (a.mode) resetCurrent(a.hash, a.mode);
+    else moveBranchTo(a.branch, a.hash);
   };
 
   /* ---------- deleting branches ---------- */
@@ -1339,6 +1451,11 @@ export function App() {
         : hash === refs?.head
           ? []
           : [{ label: `Merge this commit into ${into}`, onClick: () => merge(hash) }];
+    // Rebase the checked-out branch onto the same targets
+    if (into) {
+      if (mergeTargets.length > 0) mergeItems.push(...mergeTargets.map((name) => ({ label: `Rebase ${into} onto ${name}`, onClick: () => rebase(into, name) })));
+      else if (hash !== refs?.head) mergeItems.push({ label: `Rebase ${into} onto this commit`, onClick: () => rebase(into, hash) });
+    }
     if (mergeItems.length) mergeItems.push(sep);
     // Delete: every branch on this commit, local and remote, each paired with its counterpart
     const deleteMenu: MenuItem[] = [];
@@ -1411,26 +1528,9 @@ export function App() {
           }),
       },
       { label: '', onClick: () => {}, separator: true },
-      {
-        label: 'Reset current branch here (soft)',
-        onClick: () => void act('Resetting', () => git('reset', { hash, mode: 'soft' }), { undo: { label: `Soft reset to ${short}` } }),
-      },
-      {
-        label: 'Reset current branch here (mixed)',
-        onClick: () => void act('Resetting', () => git('reset', { hash, mode: 'mixed' }), { undo: { label: `Mixed reset to ${short}` } }),
-      },
-      {
-        label: 'Reset current branch here (hard)',
-        danger: true,
-        onClick: () =>
-          setConfirm({
-            title: `Hard reset to ${short}?`,
-            message: 'The current branch moves to this commit and uncommitted changes are lost. You can undo the move with Ctrl+Z, but not the lost changes.',
-            confirm: 'Hard reset',
-            danger: true,
-            onConfirm: () => void act('Resetting', () => git('reset', { hash, mode: 'hard' }), { undo: { label: `Hard reset to ${short}` } }),
-          }),
-      },
+      { label: 'Reset current branch here (soft)', onClick: () => resetCurrent(hash, 'soft') },
+      { label: 'Reset current branch here (mixed)', onClick: () => resetCurrent(hash, 'mixed') },
+      { label: 'Reset current branch here (hard)', danger: true, onClick: () => resetCurrent(hash, 'hard') },
       { label: '', onClick: () => {}, separator: true },
       { label: 'Copy commit SHA', onClick: () => void navigator.clipboard.writeText(hash) },
     ];
@@ -1445,6 +1545,7 @@ export function App() {
       items.push(
         { label: 'Checkout', disabled: isCurrent, onClick: () => checkout(item.name, 'local') },
         { label: `Merge into ${refs?.current ?? 'current branch'}`, disabled: isCurrent || !refs?.current, onClick: () => merge(item.name) },
+        { label: `Rebase ${refs?.current ?? 'current branch'} onto ${item.name}`, disabled: isCurrent || !refs?.current, onClick: () => refs?.current && rebase(refs.current, item.name) },
         { label: 'Create branch here…', onClick: () => askBranch(item.name) },
         ...prItems(item.name, null),
         ...pushItems(item.name),
@@ -1454,6 +1555,7 @@ export function App() {
       items.push(
         { label: 'Checkout (track)', onClick: () => checkout(item.name, 'remote') },
         { label: `Merge into ${refs?.current ?? 'current branch'}`, disabled: !refs?.current, onClick: () => merge(item.name) },
+        { label: `Rebase ${refs?.current ?? 'current branch'} onto ${item.name}`, disabled: !refs?.current, onClick: () => refs?.current && rebase(refs.current, item.name) },
         ...prItems(null, item.name),
         ...deleteItems(null, item.name),
       );
@@ -1813,7 +1915,7 @@ export function App() {
 
       {repo ? (
         <div className="main" style={{ ['--sb-w' as string]: `${sidebarW}px`, ['--rp-w' as string]: `${rightW}px` }}>
-          <Sidebar refs={refs} prs={prLabels} onOpenPr={openPr} onFocus={onSidebarFocus} onActivate={onSidebarActivate} onContext={sidebarMenu} />
+          <Sidebar refs={refs} prs={prLabels} onOpenPr={openPr} onFocus={onSidebarFocus} onActivate={onSidebarActivate} onContext={sidebarMenu} onDropRef={dropRef} />
           <Splitter
             label="Resize sidebar"
             value={sidebarW}
@@ -1858,6 +1960,7 @@ export function App() {
                 onContext={(e, hash) => commitMenu(e, hash)}
                 onActivate={activateCommit}
                 onNearEnd={() => setLimit((l) => (commits.length >= l ? l + PAGE : l))}
+                onDropRef={dropRef}
               />
             )}
           </section>
