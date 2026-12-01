@@ -1,6 +1,8 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_REFS_W, GRAPH_PAD, LANE_COLORS, LANE_W, ROW_H, bandSpans, parseRefs, type GraphData, type GraphRow, type MainLane, type RefLabel, type Seg } from '../graph';
 import { Icon } from '../icons';
+import { acceptsRef, droppedRef, endRefDrag, startRefDrag } from '../dragRefs';
+import type { DragRef, DropTarget } from '../dropActions';
 import { CHAR_W, fitLabels, labelRank, type FitItem } from '../refLabels';
 import type { PullRequest } from '../types';
 import { initials, relativeDate } from '../util';
@@ -35,6 +37,8 @@ interface Props {
   onContext: (e: React.MouseEvent, hash: string) => void;
   onActivate: (e: React.MouseEvent, hash: string) => void;
   onNearEnd: () => void;
+  /** a dragged branch (from a pill here or from the sidebar) was dropped on a branch pill or a commit row */
+  onDropRef: (e: React.DragEvent, src: DragRef, target: DropTarget) => void;
 }
 
 const OVERSCAN = 8;
@@ -166,10 +170,16 @@ interface RowProps {
   onActivate: (e: React.MouseEvent, hash: string) => void;
   onRefsEnter: (rect: DOMRect, details: LabelDetail[]) => void;
   onRefsLeave: () => void;
+  /** while a branch is dragged over this row: '' for the row (the commit), or the name of the pill under it */
+  dropOn?: string;
+  onDragHover: (hash: string | null, name?: string) => void;
+  onDropRef: (e: React.DragEvent, src: DragRef, target: DropTarget) => void;
 }
 
-const Row = memo(function Row({ row, look, isMain, onLaneHover, top, graphW, refsW, remotes, selected, match, tracks, prs, onOpenPr, onSelect, onContext, onActivate, onRefsEnter, onRefsLeave }: RowProps) {
+const Row = memo(function Row({ row, look, isMain, onLaneHover, top, graphW, refsW, remotes, selected, match, tracks, prs, onOpenPr, onSelect, onContext, onActivate, onRefsEnter, onRefsLeave, dropOn, onDragHover, onDropRef }: RowProps) {
   const c = row.commit;
+  // WIP and stash rows are not commits a branch can be rebased onto or reset to
+  const commitTarget: DropTarget | null = row.wip || row.stash ? null : { kind: 'commit', hash: c.hash };
   const color = LANE_COLORS[row.color];
   const labels = useMemo(() => parseRefs(c.refsRaw, remotes), [c.refsRaw, remotes]);
   const cx = x(row.col);
@@ -219,11 +229,24 @@ const Row = memo(function Row({ row, look, isMain, onLaneHover, top, graphW, ref
 
   return (
     <div
-      className={'g-row' + (selected ? ' selected' : '') + (match ? ' match' : '') + (row.wip ? ' wip' : '') + (row.stash ? ' stash' : '')}
+      className={'g-row' + (selected ? ' selected' : '') + (match ? ' match' : '') + (row.wip ? ' wip' : '') + (row.stash ? ' stash' : '') + (dropOn === '' ? ' drop-row' : '')}
       style={{ top, height: ROW_H }}
       onClick={() => onSelect(c.hash)}
       onDoubleClick={(e) => onActivate(e, c.hash)}
       onContextMenu={(e) => onContext(e, c.hash)}
+      onDragOver={(e) => {
+        if (!commitTarget || !acceptsRef(e, commitTarget)) return onDragHover(null);
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        onDragHover(c.hash, '');
+      }}
+      onDrop={(e) => {
+        const src = commitTarget && acceptsRef(e, commitTarget) ? droppedRef(e) : null;
+        if (!src || !commitTarget) return;
+        e.preventDefault();
+        onDragHover(null);
+        onDropRef(e, src, commitTarget);
+      }}
     >
       <div
         className="c-refs"
@@ -243,16 +266,51 @@ const Row = memo(function Row({ row, look, isMain, onLaneHover, top, graphW, ref
         )}
         {fit.shown.map(({ item, text }) => {
           const l = item.label;
+          // branch pills can be dragged and dropped on; a tag passes the drop on to its row (the commit)
+          const ref: DragRef | null = l.kind === 'branch' || l.kind === 'remote' ? { kind: l.kind, name: l.name, hash: c.hash } : null;
           return (
             <span
               key={l.kind + l.name}
-              className={'pill' + (l.current ? ' current' : '')}
+              className={'pill' + (l.current ? ' current' : '') + (ref ? ' drag' : '') + (ref && dropOn === l.name ? ' drop-target' : '')}
               style={
                 l.current
                   ? { background: color, borderColor: color }
                   : { background: color + '26', borderColor: color + '88' }
               }
-              title={truncated ? undefined : describe(item)} // the hover card already says it, so no second tooltip
+              title={truncated ? undefined : describe(item) + (ref ? '\nDrag onto another branch or a commit to merge, rebase or reset' : '')} // the hover card already says it, so no second tooltip
+              draggable={!!ref}
+              onDragStart={ref ? (e) => startRefDrag(e, ref) : undefined}
+              onDragEnd={
+                ref
+                  ? () => {
+                      endRefDrag();
+                      onDragHover(null);
+                    }
+                  : undefined
+              }
+              onDragOver={
+                ref
+                  ? (e) => {
+                      if (!acceptsRef(e, ref)) return; // e.g. dragged onto itself: the row decides
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = 'move';
+                      onDragHover(c.hash, l.name);
+                    }
+                  : undefined
+              }
+              onDrop={
+                ref
+                  ? (e) => {
+                      const src = acceptsRef(e, ref) ? droppedRef(e) : null;
+                      if (!src) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onDragHover(null);
+                      onDropRef(e, src, ref);
+                    }
+                  : undefined
+              }
             >
               {l.kind === 'tag' && <Icon name="tag" size={11} />}
               <span className="pill-text">{text}</span>
@@ -353,7 +411,7 @@ const Row = memo(function Row({ row, look, isMain, onLaneHover, top, graphW, ref
   );
 });
 
-export function GraphView({ data, look, isMain, remotes, selected, matches, focus, hasMore, refsW, onRefsW, tracks, prs, onOpenPr, onSelect, onContext, onActivate, onNearEnd }: Props) {
+export function GraphView({ data, look, isMain, remotes, selected, matches, focus, hasMore, refsW, onRefsW, tracks, prs, onOpenPr, onSelect, onContext, onActivate, onNearEnd, onDropRef }: Props) {
   const scroller = useRef<HTMLDivElement>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const [height, setHeight] = useState(600);
@@ -425,6 +483,22 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
     });
   }, []);
 
+  // Where a dragged branch would land: a pill (its name) or a whole row (''). Only re-rendered when that changes.
+  const [dropAt, setDropAt] = useState<{ hash: string; name: string } | null>(null);
+  const onDragHover = useCallback((hash: string | null, name = '') => {
+    setDropAt((cur) => (!hash ? (cur ? null : cur) : cur && cur.hash === hash && cur.name === name ? cur : { hash, name }));
+  }, []);
+  useEffect(() => {
+    // a drag that ends anywhere (dropped in the sidebar, outside the window, or Esc) clears the highlight
+    const clear = () => setDropAt(null);
+    window.addEventListener('dragend', clear);
+    window.addEventListener('drop', clear);
+    return () => {
+      window.removeEventListener('dragend', clear);
+      window.removeEventListener('drop', clear);
+    };
+  }, []);
+
   const onScroll = (e: React.UIEvent<HTMLDivElement>) => {
     const el = e.currentTarget;
     onRefsLeave();
@@ -472,7 +546,17 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
           </div>
         </div>
       )}
-      <div className="g-scroll" ref={scroller} onScroll={onScroll} onKeyDown={onKeyDown} tabIndex={0} aria-label="Commit history">
+      <div
+        className="g-scroll"
+        ref={scroller}
+        onScroll={onScroll}
+        onKeyDown={onKeyDown}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) onDragHover(null);
+        }}
+        tabIndex={0}
+        aria-label="Commit history"
+      >
         <div style={{ height: total * ROW_H, position: 'relative' }}>
           {data.rows.slice(start, end).map((row, i) => (
             <Row
@@ -495,6 +579,9 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
               onActivate={onActivate}
               onRefsEnter={onRefsEnter}
               onRefsLeave={onRefsLeave}
+              dropOn={dropAt?.hash === row.commit.hash ? dropAt.name : undefined}
+              onDragHover={onDragHover}
+              onDropRef={onDropRef}
             />
           ))}
         </div>

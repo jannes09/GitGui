@@ -3,9 +3,36 @@
 Part of the [GitGui README](../README.md).
 
 **Undo / redo** (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y, plus the toolbar buttons) covers commit, amend, edit commit message,
-checkout, create / delete branch, create tag, merge, pull, cherry-pick, revert and reset. Each action is recorded as a
+checkout, create / delete branch, create tag, merge, pull, cherry-pick, revert, reset, rebase, fast-forward and the
+moves made by drag and drop. Each action is recorded as a
 before/after snapshot of HEAD, local branches and tags. Undo is refused if the repository changed outside the
 app since, or if it would overwrite local edits. Fetch, push, stash and staging are not undoable.
+
+**Rebase:** right-click a commit or a branch (in the graph or the sidebar) and choose "Rebase <current> onto …", or drag
+a branch onto another one (see below). The branch's own commits are replayed on top of the other branch, giving a
+straight line of history instead of a merge commit; a branch that is not checked out is checked out first. Git will not
+start a rebase while there are uncommitted changes, so the app asks first and then sets them aside and puts them back
+when the rebase is done (git's autostash; also when you abort). If a commit stops on conflicts the banner offers Continue,
+Skip and Abort, as for a merge. A rebase that finished in one go can be undone with Ctrl+Z; one that stopped on conflicts
+cannot (Abort while it is in progress puts everything back). When the branch is also on the remote the toast says that
+pushing it now needs Force push. Rebasing drops merge commits from the replayed part, like `git rebase` does.
+Interactive rebase (reordering, squashing or dropping commits) is not there yet.
+
+**Drag and drop:** drag a branch (a pill in the graph, or a local or remote branch in the sidebar) and drop it on another
+branch (in the graph or the sidebar) or on a commit row. The place it would land is outlined while you drag, and nothing
+happens on drop except a small menu of what can be done:
+
+- onto a local branch: *Merge A into B* (B is checked out first when it is not), *Rebase A onto B* and, when B is simply
+  behind A, *Fast-forward B to A* (moves B up without a merge commit)
+- onto a remote branch: *Rebase A onto origin/B*
+- onto a commit row (anywhere except on a branch pill, so a tag counts as its commit): *Rebase A onto this commit*, and
+  *Reset A to this commit*: the soft, mixed and hard reset for the checked-out branch, a plain move for any other branch
+
+Items that would do nothing are greyed out, with the reason as their tooltip (for example "main already has every commit
+of feature"). A remote branch can be dragged too: onto a local branch it offers merge and fast-forward, which is how to
+catch a local branch up with what Fetch brought in. Dropping a branch on itself or on its own commit does nothing. Every
+action can be undone with Ctrl+Z, a merge into another branch together with its checkout. Tags, stashes and the WIP row
+cannot be dragged.
 
 **Editing commit messages:** right-click a commit and choose "Edit commit message…", or click the pencil beside its
 summary in the details panel, to change its summary and description (Enter in the summary jumps to the description,
