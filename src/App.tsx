@@ -55,6 +55,7 @@ const LAST_REPO_KEY = 'gitgui.lastRepo';
 const RECENT_KEY = 'gitgui.recent';
 const TABS_KEY = 'gitgui.tabs';
 const CLONE_PARENT_KEY = 'gitgui.cloneParent';
+const SIDEBAR_HIDDEN_KEY = 'gitgui.sidebarHidden';
 const PAGE = 1000;
 const MAX_HISTORY = 50;
 
@@ -169,6 +170,20 @@ export function App() {
   const [undoStack, setUndoStack] = useState<UndoOp[]>([]);
   const [redoStack, setRedoStack] = useState<UndoOp[]>([]);
   const [sidebarW, setSidebarW] = useState(() => readWidth(SIDEBAR));
+  // the branch panel on the left can be folded into a thin strip (its button, or Ctrl+B); remembered between starts
+  const [sidebarHidden, setSidebarHidden] = useState(() => readStore(SIDEBAR_HIDDEN_KEY) === '1');
+  const toggleSidebar = useCallback(() => setSidebarHidden((h) => !h), []);
+  useEffect(() => writeStore(SIDEBAR_HIDDEN_KEY, sidebarHidden ? '1' : '0'), [sidebarHidden]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [toggleSidebar]);
   const [rightW, setRightW] = useState(() => readWidth(RIGHT));
   const [refsW, setRefsW] = useState(() => readWidth(REFS));
 
@@ -1915,15 +1930,17 @@ export function App() {
 
       {repo ? (
         <div className="main" style={{ ['--sb-w' as string]: `${sidebarW}px`, ['--rp-w' as string]: `${rightW}px` }}>
-          <Sidebar refs={refs} prs={prLabels} onOpenPr={openPr} onFocus={onSidebarFocus} onActivate={onSidebarActivate} onContext={sidebarMenu} onDropRef={dropRef} />
-          <Splitter
-            label="Resize sidebar"
-            value={sidebarW}
-            min={SIDEBAR.min}
-            max={SIDEBAR.max}
-            onChange={setSidebarW}
-            onReset={() => setSidebarW(SIDEBAR.def)}
-          />
+          <Sidebar refs={refs} prs={prLabels} onOpenPr={openPr} onFocus={onSidebarFocus} onActivate={onSidebarActivate} onContext={sidebarMenu} onDropRef={dropRef} collapsed={sidebarHidden} onToggle={toggleSidebar} />
+          {!sidebarHidden && (
+            <Splitter
+              label="Resize sidebar"
+              value={sidebarW}
+              min={SIDEBAR.min}
+              max={SIDEBAR.max}
+              onChange={setSidebarW}
+              onReset={() => setSidebarW(SIDEBAR.def)}
+            />
+          )}
           <section className="center">
             {diff?.conflict ? (
               <ConflictView

@@ -32,7 +32,7 @@ Backend changes (`electron/handlers.cjs`) are only picked up after restarting `n
 
 ## What it does
 
-- **Graph and history:** commit graph with avatars and branch/tag pills, WIP row, sidebar (local, remote, stashes, tags), word-level diffs, readable branch names, lane colours and main-lane settings. [Details](docs/graph.md)
+- **Graph and history:** commit graph with avatars and branch/tag pills, WIP row, sidebar (local, remote, stashes, tags) that can be hidden, word-level diffs with find and highlighting of the selected text, readable branch names, lane colours and main-lane settings. [Details](docs/graph.md)
 - **Changes:** stage / unstage / discard (file and hunk level), commit and amend, fetch / pull / push, checkout, create branch / tag, merge, cherry-pick, revert, reset, stash / pop, commit search.
 - **Undo, rebase, edit and delete:** Ctrl+Z / Ctrl+Y undo and redo, rebase, drag a branch onto another branch or a commit to merge, rebase, fast-forward or reset, edit a local commit's message, force push with a safety check, delete branches locally and on the remote. [Details](docs/history.md)
 - **Repositories:** tabs with aliases that are restored at start, clone with a progress bar, conflict resolution, automatic refresh when something changes on disk. [Details](docs/repositories.md)
