@@ -7,6 +7,13 @@ focus (click it first): in the graph they move the selected commit (PageUp / Pag
 right-hand panel they walk through the changed files (unstaged, then staged, or the files of the selected commit),
 opening each diff. The × at the right of a diff closes it (or press Esc).
 
+**Selected text in a diff:** double-click a word (or select any text on one line) and every other place it appears in
+that diff is marked, with a count in the header. This match is exact, case included.
+
+**Find in a diff:** Ctrl+F (or the magnifier in the diff header) opens a find box, filled with the selected text if
+there is any. Enter / Shift+Enter or F3 / Shift+F3 step through the matches, *Aa* turns on match case, and Esc closes
+the box (a second Esc closes the diff).
+
 **Graph:** stashes appear as dashed rows above the commit they were made on (right-click to pop, apply or drop),
 branch pills show `↑` / `↓` for unpushed / unpulled commits, and a commit's right-click menu offers checkout and
 merge for every branch on it. Double-click a commit that has a branch label to check that branch out. If
@@ -61,3 +68,7 @@ The settings page also has the switch for the pull request lookups.
 
 **Resizable panels:** drag the dividers beside the sidebar and the details panel, or the edge of the
 BRANCH / TAG column header. Double-click resets, arrow keys nudge, and widths are remembered.
+
+**Hiding the branch panel:** the panel button beside the sidebar's filter (or Ctrl+B) folds the sidebar into a thin
+strip, so the graph gets the room. The panel button in the strip (or Ctrl+B again) brings it back as it was; the
+local / remote / stashes / tags icons bring it back with only that section open. Hidden or shown is remembered.

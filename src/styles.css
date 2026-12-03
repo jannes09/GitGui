@@ -584,3 +584,36 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: default;
 .pill.drop-target { outline: 2px solid var(--accent); outline-offset: 1px; }
 .g-row.drop-row { background: rgba(45, 212, 191, 0.1); box-shadow: inset 0 0 0 2px var(--accent); }
 .sb-item[data-drop='on'] { background: rgba(45, 212, 191, 0.16); box-shadow: inset 0 0 0 1px var(--accent); }
+
+/* ---------- find in the diff, and the other places the selected text appears ---------- */
+/* painted with the CSS Custom Highlight API (src/textHighlight.ts), so the text itself is never re-rendered */
+::highlight(gg-occurrence) { background-color: rgba(96, 165, 250, 0.32); }
+::highlight(gg-find) { background-color: rgba(251, 191, 36, 0.32); }
+::highlight(gg-find-current) { background-color: rgba(249, 115, 22, 0.9); color: #1a0f05; }
+.diff-occ { flex: none; padding: 1px 8px; border-radius: 10px; font-size: 11px; color: var(--text); background: rgba(96, 165, 250, 0.22); white-space: nowrap; }
+.diff-find {
+  flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 3px; height: 28px; padding: 0 3px 0 8px;
+  background: var(--bg-raised); border: 1px solid var(--border); border-radius: 6px; color: var(--text-dim);
+}
+.diff-find > * { flex: none; }
+.diff-find:focus-within { border-color: var(--accent); }
+.diff-find input { flex: 0 1 170px; width: 170px; min-width: 48px; margin-left: 3px; background: none; border: 0; outline: 0; color: var(--text); font-size: 12.5px; }
+.df-count { min-width: 44px; font-size: 11.5px; color: var(--text-dim); white-space: nowrap; text-align: right; margin-right: 2px; }
+/* In a narrow diff the find box needs the whole header: the file name stays (shortened), the chips go. */
+.diff { container-type: inline-size; }
+@container (max-width: 560px) {
+  .diff-head:has(.diff-find) { gap: 8px; }
+  .diff-head:has(.diff-find) .diff-path { margin-right: auto; }
+  .diff-head:has(.diff-find) :is(.diff-tag, .diff-occ) { display: none; }
+}
+.icon-btn.df-case { width: auto; padding: 0 5px; font-size: 11.5px; font-weight: 700; }
+.icon-btn.df-case.on { color: var(--accent); background: var(--bg-select); }
+.icon-btn:disabled, .icon-btn:disabled:hover { opacity: 0.4; cursor: default; background: none; color: var(--text-dim); }
+
+/* ---------- folding the branch panel (its button, or Ctrl+B) ---------- */
+.sb-top { display: flex; align-items: center; padding-right: 6px; }
+.sb-top .sb-filter { flex: 1; min-width: 0; margin-right: 4px; }
+.sb-toggle { flex: none; }
+.sidebar.collapsed { width: 40px; align-items: center; gap: 4px; padding-top: 10px; }
+.sidebar.collapsed .icon-btn { width: 28px; height: 28px; }
+.sidebar.collapsed .sb-toggle { margin-bottom: 8px; }
