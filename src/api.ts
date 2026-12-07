@@ -60,11 +60,12 @@ export function onRepoChanged(cb: (root: string) => void): () => void {
 
 /**
  * Starts the installer of the newer build in the update folder and closes the app so it can be replaced.
- * `launched` is false when the installer was only shown in its folder (portable exe, or running from source).
+ * `launched` is false when the installer was only shown in its folder (portable exe, or running from source), or when
+ * the user said no in the app's own "Install GitGui x?" question (`cancelled`).
  */
-export async function installUpdate(folder: string, version: string): Promise<{ launched: boolean }> {
+export async function installUpdate(folder: string, version: string): Promise<{ launched: boolean; cancelled?: boolean }> {
   if (!window.gitApi) throw new Error('Installing an update only works in the desktop app, not in a browser.');
   const reply = await window.gitApi.installUpdate(folder, version);
   if (!reply.ok) throw new Error(reply.error);
-  return reply.data as { launched: boolean };
+  return reply.data as { launched: boolean; cancelled?: boolean };
 }

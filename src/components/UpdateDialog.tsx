@@ -14,7 +14,7 @@ export function UpdateDialog({
   onSkip,
 }: {
   info: UpdateInfo;
-  onInstall: () => Promise<{ launched: boolean }>;
+  onInstall: () => Promise<{ launched: boolean; cancelled?: boolean }>;
   onLater: () => void;
   onSkip: () => void;
 }) {
@@ -29,12 +29,12 @@ export function UpdateDialog({
     setBusy(true);
     setError(null);
     try {
-      const { launched } = await onInstall();
+      const { launched, cancelled } = await onInstall();
       if (launched) {
         setStarted(true); // stays disabled: the app closes itself a moment later
         return;
       }
-      setShown(true);
+      if (!cancelled) setShown(true); // a "no" to the app's own question leaves this dialog as it was
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

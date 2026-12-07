@@ -6,12 +6,13 @@ const handlers = require('./handlers.cjs');
 const updates = require('./updates.cjs');
 const { createRepoWatcher } = require('./watcher.cjs');
 const { splashHtml } = require('./splash-page.cjs');
+const { makeIsTrusted, samePath } = require('./trust.cjs');
 
 const DEV_URL = process.env.VITE_DEV_SERVER_URL || '';
+const APP_PAGE = path.join(__dirname, '..', 'dist', 'index.html');
 
-function isTrusted(url) {
-  return (DEV_URL && url.startsWith(DEV_URL)) || url.startsWith('file:');
-}
+// only the app's own page, never another local file (see trust.cjs)
+const isTrusted = makeIsTrusted({ devUrl: DEV_URL, appPage: APP_PAGE });
 
 // The splash: a small frameless window with a commit graph that draws itself, shown at once while the real
 // window loads in the background. It stays at least MIN_SPLASH_MS so the animation can finish, then fades out.
@@ -143,8 +144,12 @@ function createWindow() {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
-  win.webContents.on('will-navigate', (e, url) => {
-    if (!isTrusted(url)) e.preventDefault();
+  // The page never navigates itself, so anything that tries (a dropped file, a link) is stopped, in any frame.
+  win.webContents.on('will-frame-navigate', (e) => {
+    if (!isTrusted(e.url)) e.preventDefault();
+  });
+  win.webContents.on('will-redirect', (e) => {
+    if (!isTrusted(e.url)) e.preventDefault();
   });
   win.webContents.on('before-input-event', (_e, input) => {
     if (input.type === 'keyDown' && input.key === 'F12') win.webContents.toggleDevTools();
@@ -155,8 +160,17 @@ function createWindow() {
     win.webContents.on('did-finish-load', async () => {
       const bridge = await win.webContents.executeJavaScript('typeof window.gitApi?.call');
       const install = await win.webContents.executeJavaScript('typeof window.gitApi?.installUpdate');
+      // the page is trusted by the main process, and a jump to another local file (as a dropped file would make) is stopped
+      const trusted = await win.webContents.executeJavaScript('window.gitApi.watchRepos([])');
+      const page = win.webContents.getURL();
+      const other = JSON.stringify(require('node:url').pathToFileURL(path.join(__dirname, 'splash.html')).href);
+      await win.webContents.executeJavaScript(`location.href = ${other}; 0`);
+      await new Promise((r) => setTimeout(r, 400));
+      const navBlocked = win.webContents.getURL() === page;
       await whenRevealed; // maximised when it is shown
-      console.log(`SMOKE_RESULT bridge=${bridge} installUpdate=${install} maximized=${win.isMaximized()}`);
+      console.log(
+        `SMOKE_RESULT bridge=${bridge} installUpdate=${install} trusted=${trusted} navBlocked=${navBlocked} maximized=${win.isMaximized()}`,
+      );
       setTimeout(() => app.quit(), 500);
     });
     win.webContents.on('did-fail-load', (_e, code, desc) => {
@@ -166,7 +180,7 @@ function createWindow() {
   }
 
   if (DEV_URL) win.loadURL(DEV_URL);
-  else win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  else win.loadFile(APP_PAGE);
 }
 
 const watchers = new Map(); // webContents id -> repository watcher of that window
@@ -196,9 +210,9 @@ ipcMain.handle('dialog:pickFolder', async (event, title) => {
   return res.canceled ? null : res.filePaths[0];
 });
 
-// Install a newer build found in the update folder: confirm it is intact, start its installer and close this
-// window so the installer can replace the files. The portable exe and a source checkout have nothing to replace
-// in place, so for them the installer is only shown in its folder.
+// Install a newer build found in the update folder: confirm it is intact, ask the user (in a dialog of this process,
+// naming the file), start its installer and close this window so the installer can replace the files. The portable
+// exe and a source checkout have nothing to replace in place, so for them the installer is only shown in its folder.
 ipcMain.handle('update:install', async (event, folder, version) => {
   if (!isTrusted(event.senderFrame ? event.senderFrame.url : '')) return { ok: false, error: 'Untrusted caller' };
   try {
@@ -207,6 +221,10 @@ ipcMain.handle('update:install', async (event, folder, version) => {
       shell.showItemInFolder(found.installer);
       return { ok: true, data: { launched: false, installer: found.installer } };
     }
+    const win = BrowserWindow.fromWebContents(event.sender);
+    const prompt = updates.installPrompt({ ...found, usualFolder: updates.defaultFolder() });
+    const { response } = win ? await dialog.showMessageBox(win, prompt) : await dialog.showMessageBox(prompt);
+    if (response !== 0) return { ok: true, data: { launched: false, cancelled: true } };
     const failed = await shell.openPath(found.installer); // "" when it started
     if (failed) return { ok: false, error: `The installer did not start: ${failed}` };
     setTimeout(() => app.quit(), 400);
