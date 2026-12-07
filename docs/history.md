@@ -60,3 +60,7 @@ not touched. A force push cannot be undone from the app, and a protected branch 
 **Deleting branches:** right-click a commit (or a branch in the sidebar) to delete a local branch, its copy on the
 remote (`git push --delete`), or both. Deleting the local copy is undoable and git refuses it, with an
 "Delete anyway" prompt, if it has unmerged commits; remote deletion always asks first and cannot be undone.
+A branch whose pull request was squash-merged does not get that prompt: its own commits are on no other branch, but
+when merging it into the checked-out branch, a remote's default branch or `main` / `master` / `develop` / `dev` /
+`trunk` (local or on a remote) would change nothing, all of its work is already there, so it is deleted and the
+message says where its changes are. Fetch first, so the merge is there to be found.

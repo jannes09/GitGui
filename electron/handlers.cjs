@@ -140,6 +140,79 @@ async function isAncestor(repo, a, b) {
   return r.code === 0;
 }
 
+// ---- squash merges -----------------------------------------------------
+// A pull request that is squash-merged (Azure DevOps and GitHub both offer it) lands on main as one new commit, so
+// git no longer sees the branch's own commits as merged and `git branch -d` refuses it. What counts here is the
+// content: if merging the branch into main would change nothing, every change it made is already there.
+
+const MAIN_NAMES = ['main', 'master', 'develop', 'dev', 'trunk'];
+
+/**
+ * Where a branch's work usually ends up: the checked-out branch, each remote's default branch, then the usual names.
+ * One per commit (main and origin/main are often the same), at most 6.
+ */
+async function landingCandidates(repo, name) {
+  const lines = (await run(repo, ['for-each-ref', '--format=%(refname)%09%(symref)%09%(objectname)', 'refs/heads', 'refs/remotes'])).split('\n');
+  const refs = new Map(lines.filter(Boolean).map((l) => [l.split('\t')[0], { symref: l.split('\t')[1], hash: l.split('\t')[2] }]));
+  const remotes = (await run(repo, ['remote'])).split('\n').filter(Boolean);
+  const out = [];
+  const seen = new Set();
+  // only real branches: not the branch itself, and not a symbolic ref such as origin/HEAD
+  const add = (ref) => {
+    const r = refs.get(ref);
+    if (!r || r.symref || ref === `refs/heads/${name}` || seen.has(r.hash)) return;
+    seen.add(r.hash);
+    out.push(ref);
+  };
+  const head = await currentBranch(repo);
+  if (head) add(`refs/heads/${head}`);
+  for (const r of remotes) add(refs.get(`refs/remotes/${r}/HEAD`)?.symref);
+  for (const n of MAIN_NAMES) {
+    add(`refs/heads/${n}`);
+    for (const r of remotes) add(`refs/remotes/${r}/${n}`);
+  }
+  return out.slice(0, 6);
+}
+
+/** Whether merging `tip` into commit `into` would change nothing: every change `tip` made is already there. */
+async function holdsChanges(repo, into, tip) {
+  const merge = await run(repo, ['merge-tree', '--write-tree', '--no-messages', into, tip], { okCodes: [0, 1], withCode: true });
+  if (merge.code !== 0) return false; // conflicts: not all of it is there
+  return merge.stdout.split('\n')[0].trim() === (await run(repo, ['rev-parse', `${into}^{tree}`])).trim();
+}
+
+/**
+ * Where local branch `name` (at commit `tip`) already landed without its own commits, as a squash merge, a rebase merge
+ * or cherry-picks leave it: `landedOn` names the branch ("main", "origin/main") and `via` the subject of the commit
+ * that brought the changes, when that is not simply the branch's tip. null when not all of the changes are there.
+ * Needs git 2.38 or later (merge-tree --write-tree); an older git finds nothing, so the branch counts as unmerged.
+ */
+async function changesLandedOn(repo, name, tip) {
+  try {
+    for (const ref of await landingCandidates(repo, name)) {
+      const base = (await run(repo, ['merge-base', ref, tip], { okCodes: [0, 1] })).trim();
+      if (!base) continue; // unrelated history
+      const landedOn = ref.replace(/^refs\/(heads|remotes)\//, '');
+      if (await holdsChanges(repo, ref, tip)) return { landedOn, via: null };
+      // Later work on the same lines makes the check above fail, so look for the squash commit itself: one of the
+      // newer commits on `ref` that touch the branch's files, holding all of its changes and not reverted since.
+      const files = (await run(repo, ['diff', '--name-only', '-z', '--no-renames', base, tip])).split('\0').filter(Boolean);
+      if (!files.length) continue;
+      const log = await run(repo, ['log', '--format=%H %s', '-n', '10', `${base}..${ref}`, '--', ...files.slice(0, 100)]);
+      for (const line of log.split('\n').filter(Boolean)) {
+        const hash = line.slice(0, line.indexOf(' '));
+        if (!(await holdsChanges(repo, hash, tip))) continue;
+        const reverted = await run(repo, ['log', '--format=%H', '-n', '1', `--grep=This reverts commit ${hash}`, `${hash}..${ref}`]);
+        if (!reverted.trim()) return { landedOn, via: line.slice(hash.length + 1) };
+        break;
+      }
+    }
+  } catch {
+    // an older git without merge-tree --write-tree, or a repository git cannot read: treat it as unmerged
+  }
+  return null;
+}
+
 // ---- GitHub accounts ----------------------------------------------------
 // A profile is { username, name, email }. No passwords or tokens are ever stored here:
 // Git Credential Manager (GCM) holds the sign-ins. Switching an account sets the repository's
@@ -981,9 +1054,28 @@ const handlers = {
     if (from) args.push(safeRef(from));
     await run(repo, args);
   },
+  // Without `force`, git refuses a branch whose commits are on no other branch. A squash-merged branch is deleted
+  // anyway when all of its changes are already on a main branch; `landedOn` / `via` then say where (changesLandedOn).
   async deleteBranch({ repo, name, force }) {
     assertRepo(repo);
-    await run(repo, ['branch', force ? '-D' : '-d', safeRef(name)]);
+    safeRef(name);
+    const plain = { landedOn: null, via: null };
+    if (force) {
+      await run(repo, ['branch', '-D', name]);
+      return plain;
+    }
+    try {
+      await run(repo, ['branch', '-d', name]);
+      return plain;
+    } catch (e) {
+      if (!/not fully merged/i.test(e.message)) throw e;
+      const tip = await localBranchCommit(repo, name);
+      const landed = await changesLandedOn(repo, name, tip);
+      // and only the commit that was checked: not one made on the branch in the meantime
+      if (!landed || (await localBranchCommit(repo, name)) !== tip) throw e;
+      await run(repo, ['branch', '-D', name]);
+      return landed;
+    }
   },
   // Deletes a branch on the remote itself (git push --delete); the remote-tracking ref disappears with it.
   async deleteRemoteBranch({ repo, remote, branch }) {

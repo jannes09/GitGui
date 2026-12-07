@@ -1136,16 +1136,21 @@ export function App() {
     });
   };
 
-  // Local first: git refuses it when commits would be lost, and then nothing has been deleted anywhere.
+  // Local first: git refuses it when commits would be lost, and then nothing has been deleted anywhere. A
+  // squash-merged branch is deleted without asking, because all of its changes are already on a main branch.
   const removeLocal = (name: string, alsoRemote: string | null, force = false) => {
-    void act('Deleting', () => git('deleteBranch', { name, force }), {
-      ok: `Deleted ${name}`,
+    void act('Deleting', () => git<{ landedOn: string | null; via: string | null }>('deleteBranch', { name, force }), {
+      ok: (r) => {
+        const { landedOn, via } = (r ?? {}) as { landedOn?: string | null; via?: string | null };
+        if (!landedOn) return `Deleted ${name}`;
+        return `Deleted ${name}. It was squash-merged: all of its changes are already on ${landedOn}${via ? ` ("${via}")` : ''}.`;
+      },
       undo: { label: `Delete branch ${name}` },
       onError: (msg) => {
         if (!/not fully merged/i.test(msg)) return false;
         setConfirm({
           title: `${name} has unmerged commits`,
-          message: `Some commits on "${name}" are not on any other branch. Deleting it makes them hard to find again.\n\nDelete it anyway?`,
+          message: `Some commits on "${name}" are not on any other branch, and not all of its changes are on main. Deleting it makes them hard to find again.\n\nIf its pull request was merged, fetch first so GitGui can see the merge.\n\nDelete it anyway?`,
           confirm: 'Delete anyway',
           onConfirm: () => removeLocal(name, alsoRemote, true),
         });
