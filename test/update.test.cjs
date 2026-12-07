@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { call } = require('../electron/handlers.cjs');
-const { compareVersions, parseLatest } = require('../electron/updates.cjs');
+const { compareVersions, parseLatest, installPrompt } = require('../electron/updates.cjs');
 
 const current = require('../package.json').version;
 const bump = (v, part) => {
@@ -170,5 +170,30 @@ test('with no folder given the default is used (GITGUI_UPDATE_DIR first)', async
     assert.equal((await check('   ')).folder, dir, 'a blank setting means the default too');
   } finally {
     delete process.env.GITGUI_UPDATE_DIR;
+  }
+});
+
+test('installing asks first, naming the installer; Install is the default in the usual folder', () => {
+  const usual = path.join(os.tmpdir(), 'release');
+  const p = installPrompt({ version: '9.0.0', installer: path.join(usual, 'GitGui-Setup-9.0.0.exe'), usualFolder: usual + path.sep });
+  assert.equal(p.message, 'Install GitGui 9.0.0?');
+  assert.match(p.detail, /GitGui-Setup-9\.0\.0\.exe/);
+  assert.doesNotMatch(p.detail, /usual update folder/);
+  assert.deepEqual(p.buttons, ['Install', 'Cancel']);
+  assert.equal(p.defaultId, 0);
+  assert.equal(p.cancelId, 1);
+  assert.equal(p.type, 'question');
+});
+
+test('an installer anywhere else gets a warning, with Cancel as the default', () => {
+  const usual = path.join(os.tmpdir(), 'release');
+  const elsewhere = path.join(os.tmpdir(), 'Downloads', 'GitGui-Setup-9.0.0.exe');
+  for (const usualFolder of [usual, null]) {
+    const p = installPrompt({ version: '9.0.0', installer: elsewhere, usualFolder });
+    assert.equal(p.type, 'warning');
+    assert.match(p.detail, /not in the usual update folder/);
+    assert.match(p.detail, /put it there yourself/);
+    assert.ok(p.detail.includes(elsewhere));
+    assert.equal(p.defaultId, 1, 'Enter cancels');
   }
 });

@@ -35,6 +35,9 @@ check off, check right now (that ignores a skipped version) or ask about a skipp
 and the `GitGui-Setup-<version>.exe` it names, and a build counts as newer only when its version number is higher than
 the running app's, so raise `version` in `package.json` (for example `npm version minor --no-git-tag-version`) before
 building a release. Before the installer is started it is checked against the SHA-512 in `latest.yml`, so a damaged or
-half-written file is refused. Installing starts the installer and closes GitGui; the installer keeps your settings and
+half-written file is refused. Then a standard Windows dialog asks "Install GitGui x.y.z?" and names the exact
+installer; when it is not in the folder the build recorded, it warns about that and Cancel is the default. The
+checksum only proves the file matches the `latest.yml` beside it, so this question, which the app's page cannot answer
+by itself, is what stops an installer from being started without you. Installing starts the installer and closes GitGui; the installer keeps your settings and
 repositories and offers to start the new version when it is done. The portable exe and a source checkout cannot be
 replaced in place, so for them the installer is only shown in its folder.

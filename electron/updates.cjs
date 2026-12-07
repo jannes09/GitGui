@@ -9,6 +9,7 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { samePath } = require('./trust.cjs');
 
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const INSTALLER_RE = /^GitGui-Setup-(\d+\.\d+\.\d+)\.exe$/;
@@ -148,4 +149,31 @@ async function verify({ folder, version } = {}) {
   return { version: info.version, installer: info.installer };
 }
 
-module.exports = { check, verify, compareVersions, parseLatest };
+/**
+ * The question asked before an installer is run, in a dialog of the main process that the page cannot answer by
+ * itself. It names the exact file, and warns (with Cancel as the default) when it is not in the usual update folder,
+ * since the page chooses the folder and the checksum only proves the file matches the latest.yml beside it.
+ */
+function installPrompt({ version, installer, usualFolder }) {
+  const usual = !!usualFolder && samePath(path.dirname(installer), usualFolder);
+  return {
+    type: usual ? 'question' : 'warning',
+    title: 'Install update',
+    message: `Install GitGui ${version}?`,
+    detail: [
+      `This runs ${installer}`,
+      usual
+        ? null
+        : `It is not in the usual update folder${usualFolder ? ` (${usualFolder})` : ''}. Install only if you put it there yourself.`,
+      'GitGui closes so the installer can replace it.',
+    ]
+      .filter(Boolean)
+      .join('\n\n'),
+    buttons: ['Install', 'Cancel'],
+    defaultId: usual ? 0 : 1,
+    cancelId: 1,
+    noLink: true,
+  };
+}
+
+module.exports = { check, verify, compareVersions, parseLatest, defaultFolder, installPrompt };
