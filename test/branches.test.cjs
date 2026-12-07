@@ -73,6 +73,78 @@ test('local and remote deletion are separate, and the local one refuses unmerged
   assert.match(git(origin, 'branch', '--list', 'topic'), /topic/, 'the remote copy is still there');
 });
 
+// `topic` gets two commits of its own, then main takes them as one squash commit (as a squash-merged pull request does)
+function makeSquashMerged() {
+  const { repo, origin } = makeRepoWithRemote();
+  git(repo, 'checkout', '-q', 'topic');
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'feature\n');
+  git(repo, 'add', '.');
+  git(repo, 'commit', '-q', '-m', 'feature, part 1');
+  fs.appendFileSync(path.join(repo, 'a.txt'), 'two\n');
+  git(repo, 'commit', '-q', '-am', 'feature, part 2');
+  git(repo, 'checkout', '-q', 'main');
+  git(repo, 'merge', '-q', '--squash', 'topic');
+  git(repo, 'commit', '-q', '-m', 'Merged PR 1: feature');
+  return { repo, origin };
+}
+const hasBranch = async (repo, name) => (await rpc('refs', { repo })).branches.some((b) => b.name === name);
+
+test('a squash-merged branch is deleted without asking, and says where its changes are', async () => {
+  const { repo } = makeSquashMerged();
+  const r = await rpc('deleteBranch', { repo, name: 'topic' });
+  assert.deepEqual(r, { landedOn: 'main', via: null });
+  assert.equal(await hasBranch(repo, 'topic'), false);
+});
+
+test('a branch that really is merged is deleted as before', async () => {
+  const { repo } = makeRepoWithRemote();
+  git(repo, 'branch', 'done');
+  assert.deepEqual(await rpc('deleteBranch', { repo, name: 'done' }), { landedOn: null, via: null });
+  assert.equal(await hasBranch(repo, 'done'), false);
+});
+
+test('a squash merge that is only on origin/main so far (local main is behind) is found there', async () => {
+  const { repo } = makeSquashMerged();
+  git(repo, 'push', '-q', 'origin', 'main');
+  git(repo, 'reset', '-q', '--hard', 'HEAD~1');
+  const r = await rpc('deleteBranch', { repo, name: 'topic' });
+  assert.equal(r.landedOn, 'origin/main');
+});
+
+test('a squash-merged branch is still found after main has moved on', async () => {
+  const other = makeSquashMerged().repo;
+  fs.writeFileSync(path.join(other, 'c.txt'), 'later work\n');
+  git(other, 'add', '.');
+  git(other, 'commit', '-q', '-m', 'later work in another file');
+  assert.deepEqual(await rpc('deleteBranch', { repo: other, name: 'topic' }), { landedOn: 'main', via: null });
+
+  // later work right next to the branch's own line: merging the branch into main now conflicts, so the squash
+  // commit itself is what shows its changes arrived
+  const same = makeSquashMerged().repo;
+  fs.appendFileSync(path.join(same, 'a.txt'), 'three\n');
+  git(same, 'commit', '-q', '-am', 'later work on the same lines');
+  assert.deepEqual(await rpc('deleteBranch', { repo: same, name: 'topic' }), { landedOn: 'main', via: 'Merged PR 1: feature' });
+});
+
+test('a branch with work after its squash merge, or one main reverted, is still refused', async () => {
+  const more = makeSquashMerged().repo;
+  git(more, 'checkout', '-q', 'topic');
+  fs.writeFileSync(path.join(more, 'd.txt'), 'after the merge\n');
+  git(more, 'add', '.');
+  git(more, 'commit', '-q', '-m', 'after the merge');
+  git(more, 'checkout', '-q', 'main');
+  const r1 = await call('deleteBranch', { repo: more, name: 'topic' });
+  assert.equal(r1.ok, false);
+  assert.match(r1.error, /not fully merged/);
+  assert.equal(await hasBranch(more, 'topic'), true);
+
+  const reverted = makeSquashMerged().repo;
+  git(reverted, 'revert', '--no-edit', 'HEAD');
+  const r2 = await call('deleteBranch', { repo: reverted, name: 'topic' });
+  assert.equal(r2.ok, false);
+  assert.equal(await hasBranch(reverted, 'topic'), true);
+});
+
 test('remote deletion refuses unknown remotes and option-like names', async () => {
   const { repo } = makeRepoWithRemote();
   for (const args of [
