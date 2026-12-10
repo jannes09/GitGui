@@ -50,7 +50,9 @@ there too):
 3. **Band and bold text:** a soft band behind the main lanes, only along the main line itself, and commit messages on
    the main line in bold.
 4. **Colour and labels:** main branches keep a fixed colour (dev teal, main / master gold, other main branches purple),
-   and a branch name chip stays above each main lane while you scroll.
+   and a chip with the branch's initial stays above each main lane while you scroll, sitting right on its lane
+   (dev, master, staging → D, M, S). Branches that share a first letter get just enough letters to tell them apart
+   (main, master → Mai, Mas; release/1.2 → R1.2). Hover a chip for the full name.
 
 Other lanes get a colour that is clearly different from the lanes running beside it (so neighbours never look alike
 until the palette of ten runs out), and the same branch name starts from the same colour every time. The name that

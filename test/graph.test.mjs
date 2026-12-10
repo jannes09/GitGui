@@ -2,7 +2,7 @@
 // Lane assignment for the commit graph (src/graph.ts; Node strips the types).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LANE_COLORS, MAIN_COLOR_BY_GROUP, computeGraph, findMainLines } from '../src/graph.ts';
+import { LANE_COLORS, MAIN_COLOR_BY_GROUP, computeGraph, findMainLines, laneInitials } from '../src/graph.ts';
 
 const c = (hash, ...parents) => ({ hash, parents, author: 'a', email: 'a@b.c', date: 0, refsRaw: '', subject: hash });
 const cols = (data) => Object.fromEntries(data.rows.map((r) => [r.commit.hash, r.col]));
@@ -423,4 +423,33 @@ test('a stash made on the tip still stays out of lane 0', () => {
   assert.equal(rowOf(g, WIP_HASH).col, 0);
   assert.ok(rowOf(g, 'S').col >= 1);
   assert.equal(rowOf(g, 'M').col, 0);
+});
+
+test('main lane chips get the first letter when that is enough', () => {
+  const l = laneInitials(['dev', 'master', 'staging']);
+  assert.deepEqual([...l.values()], ['D', 'M', 'S']);
+});
+
+test('main lane chips that share a first letter get the shortest start no other one has', () => {
+  const l = laneInitials(['main', 'master', 'dev', 'develop', 'staging']);
+  assert.equal(l.get('main'), 'Mai');
+  assert.equal(l.get('master'), 'Mas');
+  assert.equal(l.get('dev'), 'Dev');
+  assert.equal(l.get('develop'), 'Deve');
+  assert.equal(l.get('staging'), 'S');
+});
+
+test('release branches that only differ at the end keep the first letter and the end', () => {
+  const l = laneInitials(['release/1.2', 'release/1.3', 'master']);
+  assert.equal(l.get('release/1.2'), 'R1.2');
+  assert.equal(l.get('release/1.3'), 'R1.3');
+  assert.equal(l.get('master'), 'M');
+  assert.equal(laneInitials(['release/2.0']).get('release/2.0'), 'R', 'alone it is just R');
+});
+
+test('duplicate and empty names are ignored, and the labels never exceed four characters', () => {
+  const l = laneInitials(['dev', 'dev', '', 'production', 'productive']);
+  assert.equal(l.size, 3);
+  assert.equal(l.get('dev'), 'D');
+  for (const v of l.values()) assert.ok(v.length <= 4, v);
 });
