@@ -108,10 +108,20 @@ test('an update keeps the shortcut the user already has: the box starts ticked',
   assert.equal(r.replaced, true, 'and put it back');
 });
 
-test('unticking the box on an update does not recreate the shortcut', { skip }, () => {
+test('unticking the box on an update removes the shortcut, also one the update kept', { skip }, () => {
+  // an update started from the app (--updated) keeps the old shortcuts, so the old one is still there at this point
   const r = run(['/CHOOSE=0'], true);
   assert.match(r.log, /chosen = 0/);
-  assert.equal(r.replaced, false, 'the installer wrote nothing (the old uninstaller is what removes the old one)');
+  assert.equal(r.present, false, 'removed, not recreated');
+  assert.equal(run(['/CHOOSE=0']).present, false, 'nothing there (Setup run by hand already removed it): no error');
+});
+
+test('the app starts the installer as an update, so it keeps the taskbar pin and shortcuts', () => {
+  const { INSTALLER_ARGS } = require('../electron/updates.cjs');
+  assert.deepEqual(INSTALLER_ARGS, ['--updated']);
+  const main = fs.readFileSync(path.join(root, 'electron', 'main.cjs'), 'utf8');
+  assert.match(main, /spawn\(file, updates\.INSTALLER_ARGS/);
+  assert.doesNotMatch(main, /shell\.openPath\(found\.installer\)/, 'opening it as a double-click would drop --updated');
 });
 
 test('uninstalling removes the desktop shortcut, unless Setup is only replacing the old version', { skip }, () => {

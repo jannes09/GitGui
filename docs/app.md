@@ -21,7 +21,7 @@ installed shortcut; the portable exe is for carrying the app around.
 **Desktop shortcut is optional:** the installer's wizard has an "Additional tasks" page after the installation folder with
 "Create a desktop shortcut", **unticked** on a fresh install (the Start menu shortcut is always made). Running Setup again
 to update starts the box **ticked** when a desktop shortcut already exists, so an update does not take away a shortcut you
-have; untick it to drop the shortcut. A silent install (`/S`) follows the same default. electron-builder is told not to make
+have; untick it to drop the shortcut (also when the update keeps shortcuts, below). A silent install (`/S`) follows the same default. electron-builder is told not to make
 the shortcut itself (`nsis.createDesktopShortcut: false`) and `build/installer.nsh` adds the page, creates the shortcut when
 chosen and removes it on uninstall. `test/installer.test.cjs` compiles that script into a stand-in installer with the NSIS
 electron-builder downloads and runs its cases (Windows only, skipped when that NSIS is not there); it uses a shortcut name of
@@ -41,3 +41,9 @@ checksum only proves the file matches the `latest.yml` beside it, so this questi
 by itself, is what stops an installer from being started without you. Installing starts the installer and closes GitGui; the installer keeps your settings and
 repositories and offers to start the new version when it is done. The portable exe and a source checkout cannot be
 replaced in place, so for them the installer is only shown in its folder.
+
+**Keeping the taskbar pin:** the app starts the installer with `--updated`, the way electron-builder's own updater does.
+That tells it to replace the installed copy: it keeps the Start menu shortcut and a taskbar pin, skips the folder page
+and installs over the same folder. Run by hand (a double-click), Setup reinstalls instead, and because the installation
+folder can be changed it removes the old shortcuts first, which also unpins GitGui from the taskbar. To update by hand
+and keep the pin, start it as `GitGui-Setup-<version>.exe --updated`.

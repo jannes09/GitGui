@@ -1,5 +1,6 @@
 'use strict';
 const { app, BrowserWindow, ipcMain, dialog, shell, Menu } = require('electron');
+const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
 const handlers = require('./handlers.cjs');
@@ -210,6 +211,22 @@ ipcMain.handle('dialog:pickFolder', async (event, title) => {
   return res.canceled ? null : res.filePaths[0];
 });
 
+/**
+ * Starts the installer as an update (updates.INSTALLER_ARGS, so the taskbar pin and shortcuts are kept), on its own so
+ * it outlives this app. Should Windows refuse to start it that way, it is opened as a double-click would, without the
+ * arguments. Resolves to "" once it started, or else the reason.
+ */
+function startInstaller(file) {
+  return new Promise((resolve) => {
+    const child = spawn(file, updates.INSTALLER_ARGS, { detached: true, stdio: 'ignore' });
+    child.once('spawn', () => {
+      child.unref();
+      resolve('');
+    });
+    child.once('error', () => resolve(shell.openPath(file)));
+  });
+}
+
 // Install a newer build found in the update folder: confirm it is intact, ask the user (in a dialog of this process,
 // naming the file), start its installer and close this window so the installer can replace the files. The portable
 // exe and a source checkout have nothing to replace in place, so for them the installer is only shown in its folder.
@@ -225,7 +242,7 @@ ipcMain.handle('update:install', async (event, folder, version) => {
     const prompt = updates.installPrompt({ ...found, usualFolder: updates.defaultFolder() });
     const { response } = win ? await dialog.showMessageBox(win, prompt) : await dialog.showMessageBox(prompt);
     if (response !== 0) return { ok: true, data: { launched: false, cancelled: true } };
-    const failed = await shell.openPath(found.installer); // "" when it started
+    const failed = await startInstaller(found.installer);
     if (failed) return { ok: false, error: `The installer did not start: ${failed}` };
     setTimeout(() => app.quit(), 400);
     return { ok: true, data: { launched: true, installer: found.installer } };

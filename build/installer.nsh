@@ -5,8 +5,9 @@
 ; installation folder, the shortcut itself, and its removal when GitGui is uninstalled.
 ;
 ; When a desktop shortcut already exists (Setup is run again to update), the box starts ticked, so an update does not
-; take away a shortcut the user has. Setup removes the old version, shortcut included, before it installs the new one,
-; so whether there was one is noted first (customInit). A silent install (/S) shows no page and follows the same default.
+; take away a shortcut the user has. Run by hand, Setup removes the old version, shortcut included, before it installs
+; the new one, so whether there was one is noted first (customInit). Started by the app's update (--updated) it keeps
+; the shortcuts, taskbar pin included. A silent install (/S) shows no page and follows the same default.
 
 !ifndef BUILD_UNINSTALLER
   Var gitguiDesktopShortcut ; "1" when the desktop shortcut is to be created
@@ -56,12 +57,18 @@
   FunctionEnd
 !macroend
 
+; An update started from the app (--updated) keeps the old shortcuts, so a desktop shortcut whose box was unticked is
+; still there and is removed here. Otherwise the old version's uninstaller has already removed it.
 !macro customInstall
   !ifndef BUILD_UNINSTALLER
     ${If} $gitguiDesktopShortcut == "1"
       CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
       ClearErrors
       WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+      System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
+    ${ElseIf} ${FileExists} "$newDesktopLink"
+      WinShell::UninstShortcut "$newDesktopLink"
+      Delete "$newDesktopLink"
       System::Call 'Shell32::SHChangeNotify(i 0x8000000, i 0, i 0, i 0)'
     ${EndIf}
   !endif

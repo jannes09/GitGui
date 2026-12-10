@@ -176,4 +176,12 @@ function installPrompt({ version, installer, usualFolder }) {
   };
 }
 
-module.exports = { check, verify, compareVersions, parseLatest, defaultFolder, installPrompt };
+/**
+ * What the installer is started with when the app updates itself. `--updated` is how electron-builder's installer
+ * knows it is replacing an installed copy rather than being run by hand: it keeps the shortcuts (so a taskbar pin
+ * survives; without it the old version's uninstaller unpins GitGui, because the installation folder can be changed),
+ * skips the folder page and installs over the same folder. electron-updater starts it the same way.
+ */
+const INSTALLER_ARGS = ['--updated'];
+
+module.exports = { check, verify, compareVersions, parseLatest, defaultFolder, installPrompt, INSTALLER_ARGS };
