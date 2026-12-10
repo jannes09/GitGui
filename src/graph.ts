@@ -50,12 +50,36 @@ export interface Seg {
   /** the branch this lane belongs to, when it can be told */
   name?: string;
 }
-/** A main lane as it enters the top of a row; used for the branch name chips above the graph. */
+/** A main lane as it enters the top of a row; used for the branch chips above the graph. */
 export interface MainLane {
   lane: number;
   name: string;
   color: number;
 }
+
+/**
+ * The short label on each main lane's chip, so it fits its lane: the first letter where that is enough (dev, master,
+ * staging → D, M, S), else the shortest start of the name that no other one shares (main, master → Mai, Mas). Names
+ * that only differ further on keep their first letter and the end after the last slash (release/1.2 → R1.2), at
+ * most four characters. Given every main branch name in the graph, so a lane keeps its label while you scroll.
+ */
+export function laneInitials(names: Iterable<string>): Map<string, string> {
+  const list = [...new Set(names)].filter(Boolean);
+  const lower = list.map((n) => n.toLowerCase());
+  const out = new Map<string, string>();
+  list.forEach((name, i) => {
+    let k = 1;
+    while (k < name.length && lower.some((o, j) => j !== i && o.startsWith(lower[i].slice(0, k)))) k++;
+    let label = name.slice(0, k);
+    if (label.length > 4) {
+      const end = name.slice(name.lastIndexOf('/') + 1);
+      label = end !== name ? name[0] + end.slice(0, 3) : name.slice(0, 4);
+    }
+    out.set(name, label[0].toUpperCase() + label.slice(1));
+  });
+  return out;
+}
+
 export interface GraphRow {
   commit: Commit;
   col: number;

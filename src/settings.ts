@@ -14,7 +14,7 @@ export interface Settings {
   boldMessages: boolean;
   /** 4. main branches always use the same colour (dev teal, main / master gold, others purple) */
   fixedColors: boolean;
-  /** 4. a branch name chip stays at the top of each main lane while you scroll */
+  /** 4. a chip with the branch's initial (laneInitials) stays at the top of each main lane while you scroll */
   laneChips: boolean;
   /** look up open pull requests on GitHub / Azure DevOps */
   prLookups: boolean;

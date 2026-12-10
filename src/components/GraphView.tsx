@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { DEFAULT_REFS_W, GRAPH_PAD, LANE_COLORS, LANE_W, ROW_H, bandSpans, parseRefs, type GraphData, type GraphRow, type MainLane, type RefLabel, type Seg } from '../graph';
+import { DEFAULT_REFS_W, GRAPH_PAD, LANE_COLORS, LANE_W, ROW_H, bandSpans, laneInitials, parseRefs, type GraphData, type GraphRow, type MainLane, type RefLabel, type Seg } from '../graph';
 import { Icon } from '../icons';
 import { acceptsRef, droppedRef, endRefDrag, startRefDrag } from '../dragRefs';
 import type { DragRef, DropTarget } from '../dropActions';
@@ -62,14 +62,15 @@ function segPath(s: Seg): string {
   return `M${x1} ${y1}C${x1} ${ym} ${x2} ${ym} ${x2} ${y2}`;
 }
 
-/** One label above a main lane: its branch name, at the lane's position. */
+/** One label above a main lane: its branch's short label (laneInitials), at the lane's position. */
 interface Chip {
   name: string;
+  label: string;
   lane: number;
   color: number;
 }
 const CHIP_CHAR_W = 6.6;
-function chipsFor(row: GraphRow | undefined): { chip: Chip; left: number; width: number }[] {
+function chipsFor(row: GraphRow | undefined, labels: Map<string, string>): { chip: Chip; left: number; width: number }[] {
   // the lanes entering the row, plus the lane of the row's own commit (the very top of a main line has no lane above it)
   const lanes: MainLane[] = [...(row?.mainLanes ?? [])];
   if (row?.main && row.mainName && !lanes.some((l) => l.lane === row.col)) lanes.push({ lane: row.col, name: row.mainName, color: row.color });
@@ -79,11 +80,12 @@ function chipsFor(row: GraphRow | undefined): { chip: Chip; left: number; width:
   for (const l of lanes.sort((a, b) => a.lane - b.lane)) {
     if (seen.has(l.name)) continue; // the same branch can have a local and a remote lane
     seen.add(l.name);
-    const text = l.name.length > 14 ? l.name.slice(0, 13) + '…' : l.name;
-    const width = text.length * CHIP_CHAR_W + 14;
+    const label = labels.get(l.name) ?? l.name.slice(0, 1).toUpperCase();
+    // one letter: a dot that fits its lane, so neighbouring main lanes keep their chips centred
+    const width = label.length === 1 ? 16 : label.length * CHIP_CHAR_W + 10;
     // centred on its lane, but never overlapping the chip before it
-    const left = Math.max(x(l.lane) - width / 2, right + 4, 2);
-    out.push({ chip: { name: l.name, lane: l.lane, color: l.color }, left, width });
+    const left = Math.max(x(l.lane) - width / 2, right + 2, 2);
+    out.push({ chip: { name: l.name, label, lane: l.lane, color: l.color }, left, width });
     right = left + width;
   }
   return out;
@@ -417,6 +419,15 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
   const [height, setHeight] = useState(600);
   // never narrower than the "GRAPH" column title, even for a single straight line of history
   const graphW = Math.max(56, GRAPH_PAD * 2 + Math.max(0, Math.min(data.maxLanes, 24) - 1) * LANE_W);
+  // the main lanes' chip labels, from every main branch in the loaded history so they do not change while scrolling
+  const chipLabels = useMemo(() => {
+    const names = new Set<string>();
+    for (const r of data.rows) {
+      if (r.mainName) names.add(r.mainName);
+      for (const l of r.mainLanes ?? []) names.add(l.name);
+    }
+    return laneInitials(names);
+  }, [data.rows]);
 
   useLayoutEffect(() => {
     const el = scroller.current;
@@ -512,7 +523,7 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
   // Branch name chips for the main lanes, taken from the row at the top of the view so they follow the scrolling.
   const showChips = look.chips && data.hasMain;
   const topRow = Math.min(Math.max(0, total - 1), Math.floor(scrollTop / ROW_H));
-  const chips = showChips ? chipsFor(data.rows[topRow]) : [];
+  const chips = showChips ? chipsFor(data.rows[topRow], chipLabels) : [];
 
   return (
     <div className="graph" style={{ ['--cols' as string]: cols }}>
@@ -539,8 +550,13 @@ export function GraphView({ data, look, isMain, remotes, selected, matches, focu
           <div />
           <div className="gl-cell">
             {chips.map(({ chip, left, width }) => (
-              <span key={chip.name} className="lane-chip" style={{ left, minWidth: width, background: LANE_COLORS[chip.color] }} title={chip.name}>
-                {chip.name.length > 14 ? chip.name.slice(0, 13) + '…' : chip.name}
+              <span
+                key={chip.name}
+                className={'lane-chip' + (chip.label.length === 1 ? ' one' : '')}
+                style={{ left, minWidth: width, background: LANE_COLORS[chip.color] }}
+                title={chip.name}
+              >
+                {chip.label}
               </span>
             ))}
           </div>

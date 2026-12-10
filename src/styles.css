@@ -501,9 +501,10 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: default;
 .g-lanes { flex: none; display: grid; height: 24px; align-items: center; border-bottom: 1px solid var(--border); background: var(--bg); overflow: visible; position: relative; z-index: 3; }
 .gl-cell { position: relative; height: 100%; }
 .lane-chip {
-  position: absolute; top: 3px; height: 18px; padding: 0 7px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  position: absolute; top: 3px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   color: #0b1512; font-size: 11px; font-weight: 700; white-space: nowrap; pointer-events: auto; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
+.lane-chip.one { top: 4px; width: 16px; height: 16px; padding: 0; border-radius: 50%; font-size: 10.5px; }
 /* ---------- settings ---------- */
 .modal.settings { width: 640px; }
 

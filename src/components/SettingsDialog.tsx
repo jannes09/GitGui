@@ -85,7 +85,7 @@ export function SettingsDialog({ settings, onChange, onClose, update, checkingUp
         <div className="set-group">
           <div className="set-name">4 · Colour and labels</div>
           <Toggle {...t} name="fixedColors" label="Give main branches a fixed colour" hint="dev is always teal, main / master gold, other main branches purple. Feature branches use the remaining colours." />
-          <Toggle {...t} name="laneChips" label="Pin a branch name chip to the top of each main lane" />
+          <Toggle {...t} name="laneChips" label="Pin a chip with the branch's initial to the top of each main lane" />
         </div>
 
         <div className="set-group">
