@@ -141,6 +141,19 @@ function createWindow() {
     watchers.delete(contentsId);
   });
 
+  // Tell the page when the update folder changes, so a newer build is noticed while the app runs (update:watch).
+  const updateWatcher = updates.createUpdateWatcher(() => {
+    if (!win.isDestroyed()) win.webContents.send('update:changed');
+  });
+  updateWatchers.set(contentsId, updateWatcher);
+  win.webContents.on('did-start-navigation', (details) => {
+    if (details.isMainFrame && !details.isSameDocument) updateWatcher.stop(); // a reload: the page asks again
+  });
+  win.on('closed', () => {
+    updateWatcher.stop();
+    updateWatchers.delete(contentsId);
+  });
+
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) shell.openExternal(url);
     return { action: 'deny' };
@@ -192,6 +205,20 @@ ipcMain.handle('watch:set', (event, roots) => {
   if (!watcher) return false;
   watcher.set(Array.isArray(roots) ? roots.slice(0, 64) : []);
   return true;
+});
+
+const updateWatchers = new Map(); // webContents id -> update folder watcher of that window
+
+// on: watch `folder` ('' for the default one); off: stop. Repeating it restarts a watch that died.
+ipcMain.handle('update:watch', (event, on, folder) => {
+  if (!isTrusted(event.senderFrame ? event.senderFrame.url : '')) return false;
+  const w = updateWatchers.get(event.sender.id);
+  if (!w) return false;
+  if (!on) {
+    w.stop();
+    return true;
+  }
+  return w.set(typeof folder === 'string' ? folder : '');
 });
 
 ipcMain.handle('git:call', (event, method, args) => {

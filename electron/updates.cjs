@@ -184,4 +184,48 @@ function installPrompt({ version, installer, usualFolder }) {
  */
 const INSTALLER_ARGS = ['--updated'];
 
-module.exports = { check, verify, compareVersions, parseLatest, defaultFolder, installPrompt, INSTALLER_ARGS };
+/**
+ * Watches the update folder while the app runs, so a new build is noticed seconds after `npm run dist:installer`
+ * finishes rather than only at the next start. `onChange` is called once things go quiet after latest.yml or an
+ * installer in the folder is written (electron-builder writes latest.yml last, so the check then sees the new build).
+ * `set(folder)` points it at a folder ('' for the default one) and is cheap to repeat: a folder that is missing, or
+ * that went away and stopped the watch, is tried again on the next call. `stop()` ends it until the next `set`.
+ */
+function createUpdateWatcher(onChange, { debounceMs = 1500 } = {}) {
+  let watcher = null;
+  let watched = null;
+  let timer = null;
+  const stop = () => {
+    clearTimeout(timer);
+    timer = null;
+    if (watcher) watcher.close();
+    watcher = null;
+    watched = null;
+  };
+  return {
+    set(folder) {
+      const where = chooseFolder(folder);
+      if (watcher && where && samePath(where, watched)) return true;
+      stop();
+      if (!where) return false;
+      try {
+        const w = fs.watch(where, { persistent: false }, (_type, name) => {
+          if (name && !/^latest\.yml$/i.test(name) && !INSTALLER_RE.test(name)) return; // blockmaps, unpacked builds
+          clearTimeout(timer);
+          timer = setTimeout(onChange, debounceMs);
+        });
+        w.on('error', () => {
+          if (watcher === w) stop(); // folder deleted or replaced: the next set() watches it again
+        });
+        watcher = w;
+        watched = where;
+        return true;
+      } catch {
+        return false; // no such folder (yet)
+      }
+    },
+    stop,
+  };
+}
+
+module.exports = { check, verify, compareVersions, parseLatest, defaultFolder, installPrompt, createUpdateWatcher, INSTALLER_ARGS };

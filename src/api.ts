@@ -15,6 +15,8 @@ declare global {
       installUpdate: (folder: string, version: string) => Promise<Reply>;
       watchRepos?: (roots: string[]) => Promise<boolean>;
       onRepoChanged?: (cb: (root: string) => void) => () => void;
+      watchUpdates?: (on: boolean, folder: string) => Promise<boolean>;
+      onUpdateChanged?: (cb: () => void) => () => void;
       onProgress?: (cb: (method: string, p: Progress) => void) => () => void;
     };
   }
@@ -56,6 +58,19 @@ export function onProgress(method: string, cb: (p: Progress) => void): () => voi
 /** Calls `cb` with a repository's root when it changed on disk. Returns the function that stops listening. */
 export function onRepoChanged(cb: (root: string) => void): () => void {
   return window.gitApi?.onRepoChanged?.(cb) ?? (() => {});
+}
+
+/**
+ * Asks the desktop app to watch the update folder ('' for the default) or, with on = false, to stop. Repeating it
+ * restarts a watch that ended because the folder went away. Nothing in a plain browser.
+ */
+export function watchUpdates(on: boolean, folder: string): void {
+  void window.gitApi?.watchUpdates?.(on, folder).catch(() => {});
+}
+
+/** Calls `cb` when something in the update folder changed (desktop app only). Returns the function that stops listening. */
+export function onUpdateChanged(cb: () => void): () => void {
+  return window.gitApi?.onUpdateChanged?.(cb) ?? (() => {});
 }
 
 /**

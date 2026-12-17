@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { call, installUpdate, isElectron, onRepoChanged, pickFolder, watchRepos } from './api';
+import { call, installUpdate, isElectron, onRepoChanged, onUpdateChanged, pickFolder, watchRepos, watchUpdates } from './api';
 import { ConflictView } from './components/ConflictView';
 import { DetachedBanner } from './components/DetachedBanner';
 import { OperationBanner } from './components/OperationBanner';
@@ -229,31 +229,74 @@ export function App() {
   const [updatePrompt, setUpdatePrompt] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
-  // At start-up (manual = false) this says nothing unless a newer version that was not skipped is waiting.
+  // The newest version the user has been told about, so a check while the app runs mentions each one once.
+  const announcedUpdate = useRef<string | null>(null);
+
+  // 'manual' (Settings → Check now) shows whatever it finds. 'startup' asks straight away, and 'background' (while
+  // the app runs) only shows the toolbar's Update button and says so once; both stay quiet about a skipped version.
   const checkForUpdate = useCallback(
-    async (manual: boolean) => {
-      setCheckingUpdate(true);
+    async (mode: 'manual' | 'startup' | 'background') => {
+      const quiet = mode === 'background';
+      if (!quiet) setCheckingUpdate(true);
       try {
         const info = await call<UpdateInfo>('checkUpdate', { folder: settingsRef.current.updateFolder });
         setUpdate(info);
-        if (info.available && (manual || info.latest !== settingsRef.current.skippedUpdate)) setUpdatePrompt(true);
+        if (!info.available || !info.latest) return;
+        const told = info.latest === announcedUpdate.current;
+        announcedUpdate.current = info.latest;
+        if (mode === 'manual') setUpdatePrompt(true);
+        else if (told || info.latest === settingsRef.current.skippedUpdate) return;
+        else if (mode === 'startup') setUpdatePrompt(true);
+        // not over an error the user has yet to read; the Update button stays either way
+        else setToast((t) => (t?.error ? t : { text: `Version ${info.latest} is ready to install: click Update in the toolbar.`, error: false }));
       } catch (e) {
-        if (manual) notifyError(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}`);
+        if (mode === 'manual') notifyError(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
-        setCheckingUpdate(false);
+        if (!quiet) setCheckingUpdate(false);
       }
     },
     [notifyError],
   );
   useEffect(() => {
-    if (settingsRef.current.updateCheck) void checkForUpdate(false);
+    if (settingsRef.current.updateCheck) void checkForUpdate('startup');
   }, [checkForUpdate]);
+
+  // While the app runs: as soon as the update folder changes (desktop app), every 15 minutes, and on coming back to
+  // the window (at most once a minute). Each of these also restarts a folder watch that ended.
+  useEffect(() => {
+    if (!settings.updateCheck) {
+      watchUpdates(false, '');
+      return;
+    }
+    let last = Date.now();
+    const check = () => {
+      last = Date.now();
+      void checkForUpdate('background');
+    };
+    const recheck = () => {
+      watchUpdates(true, settingsRef.current.updateFolder);
+      check();
+    };
+    watchUpdates(true, settings.updateFolder);
+    const stopListening = onUpdateChanged(check);
+    const timer = setInterval(recheck, 15 * 60_000);
+    const onFocus = () => {
+      if (Date.now() - last > 60_000) recheck();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      stopListening();
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [settings.updateCheck, settings.updateFolder, checkForUpdate]);
+  const updateReady = !!(update?.available && update.latest && update.latest !== settings.skippedUpdate);
 
   const skipUpdate = useCallback(() => {
     setUpdatePrompt(false);
     if (!update?.latest) return;
     changeSettings({ skippedUpdate: update.latest });
-    notify(`Version ${update.latest} will not be offered again at start-up. Settings → Updates still finds it.`);
+    notify(`Version ${update.latest} will not be offered again, at start-up or in the toolbar. Settings → Updates still finds it.`);
   }, [update, changeSettings, notify]);
 
   /* ---------- loading ---------- */
@@ -1852,6 +1895,7 @@ export function App() {
       />
       <Toolbar
         onSettings={() => setSettingsOpen(true)}
+        update={updateReady && update?.latest ? { version: update.latest, onClick: () => setUpdatePrompt(true) } : null}
         repoName={repo?.name ?? null}
         branch={repo ? branchName : null}
         ahead={status?.ahead ?? 0}
@@ -2103,7 +2147,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           update={update}
           checkingUpdate={checkingUpdate}
-          onCheckUpdate={() => void checkForUpdate(true)}
+          onCheckUpdate={() => void checkForUpdate('manual')}
         />
       )}
       {updatePrompt && update?.available && update.latest && (

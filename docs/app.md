@@ -28,10 +28,14 @@ electron-builder downloads and runs its cases (Windows only, skipped when that N
 its own, so your real GitGui shortcut is never touched.
 
 **Updates from a local folder:** when GitGui starts it looks in a folder on this computer for a newer build and, if there
-is one, asks whether to install it (Install and restart, Later, or Skip this version). Nothing is downloaded and nothing
+is one, asks whether to install it (Install and restart, Later, or Skip this version). It keeps looking while it runs:
+it watches the folder, so a new build is noticed seconds after the installer is written, and also checks every 15
+minutes and when you come back to the window. A version found that way does not interrupt you: an *Update x.y.z*
+button appears in the toolbar (it opens the same question) and a short message says so once. After *Later* the
+button stays; *Skip this version* hides it until a newer one turns up. Nothing is downloaded and nothing
 leaves the computer. The folder is the one `npm run dist` / `dist:installer` write to (`release/`); the build records
-that path, so it works without any setup, and Settings → Updates can point it somewhere else, switch the start-up
-check off, check right now (that ignores a skipped version) or ask about a skipped version again. It reads `latest.yml`
+that path, so it works without any setup, and Settings → Updates can point it somewhere else, switch these
+checks off, check right now (that ignores a skipped version) or ask about a skipped version again. It reads `latest.yml`
 and the `GitGui-Setup-<version>.exe` it names, and a build counts as newer only when its version number is higher than
 the running app's, so raise `version` in `package.json` (for example `npm version minor --no-git-tag-version`) before
 building a release. Before the installer is started it is checked against the SHA-512 in `latest.yml`, so a damaged or

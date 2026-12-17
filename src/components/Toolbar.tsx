@@ -28,6 +28,8 @@ interface Props {
   /** shortcut to the pull request page for the current branch; null when the remote is not GitHub / Azure DevOps */
   pr: { label: string; title: string; onClick: () => void; has: boolean } | null;
   onSettings: () => void;
+  /** a newer version that is ready to install (and not skipped): shows an Update button that opens the install dialog */
+  update: { version: string; onClick: () => void } | null;
 }
 
 function Action({
@@ -116,6 +118,12 @@ export function Toolbar(p: Props) {
 
       <div className="tb-right">
         {p.busy && <span className="tb-busy">{p.busy}…</span>}
+        {p.update && (
+          <button className="tb-update" onClick={p.update.onClick} title={`Version ${p.update.version} is ready: install it now, later, or skip it`}>
+            <Icon name="update" size={15} />
+            Update {p.update.version}
+          </button>
+        )}
         <button className="tb-gear" onClick={p.onSettings} title="Settings (Ctrl+,)" aria-label="Settings">
           <Icon name="sliders" size={17} />
         </button>

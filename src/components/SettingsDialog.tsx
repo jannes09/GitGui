@@ -138,8 +138,8 @@ export function SettingsDialog({ settings, onChange, onClose, update, checkingUp
           <Toggle
             {...t}
             name="updateCheck"
-            label="Look for a newer version when GitGui starts, and ask whether to install it"
-            hint="Nothing is downloaded. It only looks at a folder on this computer, by default the release folder this version was built in."
+            label="Look for a newer version when GitGui starts and while it runs"
+            hint="At start-up it asks whether to install it; one that turns up later shows an Update button in the toolbar. Nothing is downloaded. It only looks at a folder on this computer, by default the release folder this version was built in."
           />
           <div className="set-name">Update folder</div>
           <div className="set-folder">
