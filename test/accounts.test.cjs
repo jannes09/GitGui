@@ -184,3 +184,34 @@ test('ordinary git errors are not mistaken for sign-in problems', async () => {
   assert.equal(r.ok, false);
   assert.doesNotMatch(r.error, /^AUTH:/);
 });
+
+test('an account can have a browser for links; editing the account keeps it, and it can be cleared', async () => {
+  const { accountBrowserId } = require('../electron/handlers.cjs');
+  const carol = { username: 'carol-links', name: 'Carol Links', email: 'carol@work.example' };
+  await rpc('accountSave', { profile: carol });
+  assert.equal(accountBrowserId('carol-links'), null, 'none until one is chosen: the default browser');
+
+  let list = await rpc('accountBrowser', { username: 'Carol-Links', browser: 'Microsoft Edge' });
+  assert.equal(list.find((p) => p.username === 'carol-links').browser, 'Microsoft Edge');
+  assert.equal(accountBrowserId('CAROL-LINKS'), 'Microsoft Edge', 'usernames match without regard to case');
+
+  // the account dialog saves name and email only; the browser stays, and one sent along is ignored
+  list = await rpc('accountSave', { profile: { ...carol, name: 'Carol L.', browser: 'Google Chrome' } });
+  const saved = list.find((p) => p.username === 'carol-links');
+  assert.equal(saved.name, 'Carol L.');
+  assert.equal(saved.browser, 'Microsoft Edge');
+
+  list = await rpc('accountBrowser', { username: 'carol-links', browser: null });
+  assert.equal('browser' in list.find((p) => p.username === 'carol-links'), false);
+  assert.equal(accountBrowserId('carol-links'), null);
+  assert.equal(accountBrowserId('nobody'), null);
+  assert.equal(accountBrowserId(undefined), null);
+});
+
+test('a browser id that could be anything but a registry key name is refused', async () => {
+  for (const browser of ['C:\\evil.exe', '"chrome" --flag', 'a'.repeat(101), 5]) {
+    const r = await call('accountBrowser', { username: alice.username, browser });
+    assert.equal(r.ok, false, String(browser));
+  }
+  assert.equal((await call('accountBrowser', { username: 'not-saved', browser: 'Google Chrome' })).ok, false);
+});

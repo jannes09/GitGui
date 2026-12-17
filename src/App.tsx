@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { call, installUpdate, isElectron, onRepoChanged, pickFolder, watchRepos } from './api';
+import { call, installUpdate, isElectron, onRepoChanged, openLink, pickFolder, watchRepos } from './api';
 import { ConflictView } from './components/ConflictView';
 import { DetachedBanner } from './components/DetachedBanner';
 import { OperationBanner } from './components/OperationBanner';
@@ -1233,7 +1233,7 @@ export function App() {
 
   const openUrl = (url: string) => {
     if (!isSafePrUrl(url)) return notifyError('That address is not on GitHub or Azure DevOps, so it was not opened.');
-    window.open(url, '_blank', 'noopener,noreferrer'); // Electron hands this to the user's browser
+    openLink(url, activeAcct?.username ?? null); // in the browser chosen for this repository's account, if any
   };
   const openPr = (pr: PullRequest) => openUrl(pr.url);
 
@@ -1707,25 +1707,57 @@ export function App() {
 
   // The toolbar shortcut: this branch's pull request, or "Create PR" when it is pushed without one,
   // or the repository's pull request list otherwise. Hidden for hosts other than GitHub / Azure DevOps.
+  // `url` is the page it opens, which a right-click offers to copy (toolbarPrMenu).
   const toolbarPr = (() => {
     if (!prInfo?.provider) return null;
+    const copyHint = '\nRight-click to copy the link';
     const current = branchName ? prLabels[branchName] : undefined;
     if (current) {
-      return { label: `PR #${current.number}`, has: true, title: `Open pull request #${current.number}: ${current.title}`, onClick: () => openPr(current) };
+      return {
+        label: `PR #${current.number}`,
+        has: true,
+        url: current.url,
+        title: `Open pull request #${current.number}: ${current.title}${copyHint}`,
+        onClick: () => openPr(current),
+      };
     }
     const published = branchName ? remoteOf(branchName) : null;
     const createUrl = published ? createPrUrl(prInfo, published.slice(published.indexOf('/') + 1)) : null;
     if (createUrl && branchName && !/^(main|master)$/.test(branchName)) {
-      return { label: 'Create PR', has: false, title: `Open a new pull request for ${branchName}`, onClick: () => openUrl(createUrl) };
+      return { label: 'Create PR', has: false, url: createUrl, title: `Open a new pull request for ${branchName}${copyHint}`, onClick: () => openUrl(createUrl) };
     }
     const list = prInfo.listUrl;
     return {
       label: 'PRs',
       has: false,
-      title: prInfo.error ? `Open the pull request list. Could not check for open pull requests: ${prInfo.error}` : 'Open the repository’s pull requests',
+      url: list ?? null,
+      title: (prInfo.error ? `Open the pull request list. Could not check for open pull requests: ${prInfo.error}` : 'Open the repository’s pull requests') + (list ? copyHint : ''),
       onClick: () => list && openUrl(list),
     };
   })();
+
+  // Right-click on that button: open the page, or copy its address (to paste into a chat or a ticket).
+  const toolbarPrMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const pr = toolbarPr;
+    if (!pr?.url) return;
+    const url = pr.url;
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: 'Open in browser', onClick: pr.onClick },
+        {
+          label: 'Copy link',
+          onClick: () =>
+            void navigator.clipboard.writeText(url).then(
+              () => notify('Link copied'),
+              () => notifyError('Could not copy the link'),
+            ),
+        },
+      ],
+    });
+  };
 
   /* ---------- repository tabs ---------- */
 
@@ -1894,6 +1926,7 @@ export function App() {
           void act('Stashing', () => git('stashPush'), { ok: 'Changes stashed' });
         }}
         pr={toolbarPr}
+        onPrMenu={toolbarPrMenu}
         onPop={() => {
           if (!refs?.stashes.length) return notify('No stashes to pop', true);
           void act('Popping stash', () => git('stashPop', { ref: refs.stashes[0].ref }), {

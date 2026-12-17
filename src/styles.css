@@ -552,6 +552,16 @@ input[type='checkbox']:disabled, input[type='radio']:disabled { cursor: default;
 .set-hint code { color: var(--text); }
 .modal input.set-input { padding: 6px 10px; font-family: 'Cascadia Mono', Consolas, monospace; font-size: 12px; }
 .set-group .btn { align-self: flex-start; }
+/* .modal first: the global .modal label rule would stack the name above the picker */
+.modal .set-browser { display: flex; align-items: center; gap: 10px; margin: 0; padding: 2px 0; font-size: 13px; color: var(--text); }
+.set-browser-name { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; text-overflow: ellipsis; }
+.set-browser-name small { color: var(--text-dim); font-size: 11.5px; }
+.set-browser select {
+  flex: none; width: 240px; padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; outline: 0;
+  background: var(--bg); color: var(--text); font: inherit; font-size: 12.5px; color-scheme: dark; cursor: pointer;
+}
+.set-browser select:hover { border-color: var(--text-dim); }
+.set-browser select:focus { border-color: var(--accent); }
 .modal-actions { flex-wrap: wrap; }
 .modal.settings .modal-actions { justify-content: space-between; }
 .tb-gear { display: grid; place-items: center; width: 34px; height: 34px; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--text-dim); }

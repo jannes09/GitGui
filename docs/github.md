@@ -12,10 +12,18 @@ loaded from `github.com/<username>.png` (only the public username is sent) and f
 details (username, name, email — never passwords or tokens) are kept in `~/.gitgui/accounts.json`.
 Only github.com over HTTPS is affected; SSH remotes just get the commit identity.
 
+**A browser per account:** Settings → *Browser for links* gives each saved account a browser, chosen from the ones
+Windows lists as installed (its default-apps list). Pull requests, *Create PR* and the other pages GitGui opens then
+use the browser of the repository's account, so they open where that account is signed in; with none chosen, or one
+that has since been uninstalled, Windows' default browser is used. The choice is kept with the account in
+`accounts.json` (editing the account keeps it). Only web addresses are opened, and only with a browser from that
+list. Signing in to an account still goes through Git Credential Manager, which uses the default browser.
+
 **Pull requests:** for repositories on GitHub or Azure DevOps (https or ssh remotes) the app looks up the open pull
 requests and shows `#12` on the branch's pill in the graph and in the sidebar (click it to open the pull request in
 your browser). The toolbar gets a shortcut: `PR #12` for the current branch's pull request, `Create PR` for a pushed
-branch that has none, or `PRs` for the repository's list. Right-click a branch for "Open pull request…" /
+branch that has none, or `PRs` for the repository's list; right-click it for *Open in browser* or *Copy link* (to paste
+the address into a chat or a ticket). Right-click a branch for "Open pull request…" /
 "Create pull request…". Drafts are dimmed and pull requests from forks are ignored. Lookups are read only and use the
 login Git Credential Manager already holds for that host (asked for without any prompt, kept in memory for two
 minutes, sent only to `api.github.com` / `dev.azure.com`); without a login only public repositories work. They run

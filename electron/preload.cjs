@@ -5,6 +5,7 @@ contextBridge.exposeInMainWorld('gitApi', {
   call: (method, args) => ipcRenderer.invoke('git:call', method, args),
   pickFolder: (title) => ipcRenderer.invoke('dialog:pickFolder', title),
   installUpdate: (folder, version) => ipcRenderer.invoke('update:install', folder, version),
+  openLink: (url, username) => ipcRenderer.invoke('link:open', url, username),
   watchRepos: (roots) => ipcRenderer.invoke('watch:set', roots),
   onProgress: (cb) => {
     const listener = (_e, method, p) => cb(method, p);
