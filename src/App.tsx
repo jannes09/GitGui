@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { call, installUpdate, isElectron, onRepoChanged, pickFolder, watchRepos } from './api';
+import { call, installUpdate, isElectron, onRepoChanged, onUpdateChanged, openLink, pickFolder, watchRepos, watchUpdates } from './api';
 import { ConflictView } from './components/ConflictView';
 import { DetachedBanner } from './components/DetachedBanner';
 import { OperationBanner } from './components/OperationBanner';
@@ -229,31 +229,74 @@ export function App() {
   const [updatePrompt, setUpdatePrompt] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
 
-  // At start-up (manual = false) this says nothing unless a newer version that was not skipped is waiting.
+  // The newest version the user has been told about, so a check while the app runs mentions each one once.
+  const announcedUpdate = useRef<string | null>(null);
+
+  // 'manual' (Settings → Check now) shows whatever it finds. 'startup' asks straight away, and 'background' (while
+  // the app runs) only shows the toolbar's Update button and says so once; both stay quiet about a skipped version.
   const checkForUpdate = useCallback(
-    async (manual: boolean) => {
-      setCheckingUpdate(true);
+    async (mode: 'manual' | 'startup' | 'background') => {
+      const quiet = mode === 'background';
+      if (!quiet) setCheckingUpdate(true);
       try {
         const info = await call<UpdateInfo>('checkUpdate', { folder: settingsRef.current.updateFolder });
         setUpdate(info);
-        if (info.available && (manual || info.latest !== settingsRef.current.skippedUpdate)) setUpdatePrompt(true);
+        if (!info.available || !info.latest) return;
+        const told = info.latest === announcedUpdate.current;
+        announcedUpdate.current = info.latest;
+        if (mode === 'manual') setUpdatePrompt(true);
+        else if (told || info.latest === settingsRef.current.skippedUpdate) return;
+        else if (mode === 'startup') setUpdatePrompt(true);
+        // not over an error the user has yet to read; the Update button stays either way
+        else setToast((t) => (t?.error ? t : { text: `Version ${info.latest} is ready to install: click Update in the toolbar.`, error: false }));
       } catch (e) {
-        if (manual) notifyError(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}`);
+        if (mode === 'manual') notifyError(`Could not check for updates: ${e instanceof Error ? e.message : String(e)}`);
       } finally {
-        setCheckingUpdate(false);
+        if (!quiet) setCheckingUpdate(false);
       }
     },
     [notifyError],
   );
   useEffect(() => {
-    if (settingsRef.current.updateCheck) void checkForUpdate(false);
+    if (settingsRef.current.updateCheck) void checkForUpdate('startup');
   }, [checkForUpdate]);
+
+  // While the app runs: as soon as the update folder changes (desktop app), every 15 minutes, and on coming back to
+  // the window (at most once a minute). Each of these also restarts a folder watch that ended.
+  useEffect(() => {
+    if (!settings.updateCheck) {
+      watchUpdates(false, '');
+      return;
+    }
+    let last = Date.now();
+    const check = () => {
+      last = Date.now();
+      void checkForUpdate('background');
+    };
+    const recheck = () => {
+      watchUpdates(true, settingsRef.current.updateFolder);
+      check();
+    };
+    watchUpdates(true, settings.updateFolder);
+    const stopListening = onUpdateChanged(check);
+    const timer = setInterval(recheck, 15 * 60_000);
+    const onFocus = () => {
+      if (Date.now() - last > 60_000) recheck();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      stopListening();
+      clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [settings.updateCheck, settings.updateFolder, checkForUpdate]);
+  const updateReady = !!(update?.available && update.latest && update.latest !== settings.skippedUpdate);
 
   const skipUpdate = useCallback(() => {
     setUpdatePrompt(false);
     if (!update?.latest) return;
     changeSettings({ skippedUpdate: update.latest });
-    notify(`Version ${update.latest} will not be offered again at start-up. Settings → Updates still finds it.`);
+    notify(`Version ${update.latest} will not be offered again, at start-up or in the toolbar. Settings → Updates still finds it.`);
   }, [update, changeSettings, notify]);
 
   /* ---------- loading ---------- */
@@ -1233,7 +1276,7 @@ export function App() {
 
   const openUrl = (url: string) => {
     if (!isSafePrUrl(url)) return notifyError('That address is not on GitHub or Azure DevOps, so it was not opened.');
-    window.open(url, '_blank', 'noopener,noreferrer'); // Electron hands this to the user's browser
+    openLink(url, activeAcct?.username ?? null); // in the browser chosen for this repository's account, if any
   };
   const openPr = (pr: PullRequest) => openUrl(pr.url);
 
@@ -1707,25 +1750,57 @@ export function App() {
 
   // The toolbar shortcut: this branch's pull request, or "Create PR" when it is pushed without one,
   // or the repository's pull request list otherwise. Hidden for hosts other than GitHub / Azure DevOps.
+  // `url` is the page it opens, which a right-click offers to copy (toolbarPrMenu).
   const toolbarPr = (() => {
     if (!prInfo?.provider) return null;
+    const copyHint = '\nRight-click to copy the link';
     const current = branchName ? prLabels[branchName] : undefined;
     if (current) {
-      return { label: `PR #${current.number}`, has: true, title: `Open pull request #${current.number}: ${current.title}`, onClick: () => openPr(current) };
+      return {
+        label: `PR #${current.number}`,
+        has: true,
+        url: current.url,
+        title: `Open pull request #${current.number}: ${current.title}${copyHint}`,
+        onClick: () => openPr(current),
+      };
     }
     const published = branchName ? remoteOf(branchName) : null;
     const createUrl = published ? createPrUrl(prInfo, published.slice(published.indexOf('/') + 1)) : null;
     if (createUrl && branchName && !/^(main|master)$/.test(branchName)) {
-      return { label: 'Create PR', has: false, title: `Open a new pull request for ${branchName}`, onClick: () => openUrl(createUrl) };
+      return { label: 'Create PR', has: false, url: createUrl, title: `Open a new pull request for ${branchName}${copyHint}`, onClick: () => openUrl(createUrl) };
     }
     const list = prInfo.listUrl;
     return {
       label: 'PRs',
       has: false,
-      title: prInfo.error ? `Open the pull request list. Could not check for open pull requests: ${prInfo.error}` : 'Open the repository’s pull requests',
+      url: list ?? null,
+      title: (prInfo.error ? `Open the pull request list. Could not check for open pull requests: ${prInfo.error}` : 'Open the repository’s pull requests') + (list ? copyHint : ''),
       onClick: () => list && openUrl(list),
     };
   })();
+
+  // Right-click on that button: open the page, or copy its address (to paste into a chat or a ticket).
+  const toolbarPrMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    const pr = toolbarPr;
+    if (!pr?.url) return;
+    const url = pr.url;
+    setMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [
+        { label: 'Open in browser', onClick: pr.onClick },
+        {
+          label: 'Copy link',
+          onClick: () =>
+            void navigator.clipboard.writeText(url).then(
+              () => notify('Link copied'),
+              () => notifyError('Could not copy the link'),
+            ),
+        },
+      ],
+    });
+  };
 
   /* ---------- repository tabs ---------- */
 
@@ -1852,6 +1927,7 @@ export function App() {
       />
       <Toolbar
         onSettings={() => setSettingsOpen(true)}
+        update={updateReady && update?.latest ? { version: update.latest, onClick: () => setUpdatePrompt(true) } : null}
         repoName={repo?.name ?? null}
         branch={repo ? branchName : null}
         ahead={status?.ahead ?? 0}
@@ -1894,6 +1970,7 @@ export function App() {
           void act('Stashing', () => git('stashPush'), { ok: 'Changes stashed' });
         }}
         pr={toolbarPr}
+        onPrMenu={toolbarPrMenu}
         onPop={() => {
           if (!refs?.stashes.length) return notify('No stashes to pop', true);
           void act('Popping stash', () => git('stashPop', { ref: refs.stashes[0].ref }), {
@@ -2103,7 +2180,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           update={update}
           checkingUpdate={checkingUpdate}
-          onCheckUpdate={() => void checkForUpdate(true)}
+          onCheckUpdate={() => void checkForUpdate('manual')}
         />
       )}
       {updatePrompt && update?.available && update.latest && (

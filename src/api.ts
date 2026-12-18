@@ -13,8 +13,11 @@ declare global {
       call: (method: string, args: object) => Promise<Reply>;
       pickFolder: (title?: string) => Promise<string | null>;
       installUpdate: (folder: string, version: string) => Promise<Reply>;
+      openLink?: (url: string, username: string | null) => Promise<boolean>;
       watchRepos?: (roots: string[]) => Promise<boolean>;
       onRepoChanged?: (cb: (root: string) => void) => () => void;
+      watchUpdates?: (on: boolean, folder: string) => Promise<boolean>;
+      onUpdateChanged?: (cb: () => void) => () => void;
       onProgress?: (cb: (method: string, p: Progress) => void) => () => void;
     };
   }
@@ -43,6 +46,15 @@ export async function pickFolder(title?: string): Promise<string | null> {
   return window.gitApi ? window.gitApi.pickFolder(title) : null;
 }
 
+/**
+ * Opens a web page in the browser chosen for this GitHub account (Settings), or the default browser. In a plain
+ * browser (npm run web) it opens a new tab there.
+ */
+export function openLink(url: string, username: string | null): void {
+  if (window.gitApi?.openLink) void window.gitApi.openLink(url, username).catch(() => {});
+  else window.open(url, '_blank', 'noopener,noreferrer');
+}
+
 /** Asks the desktop app to watch these repositories for changes on disk (none in a plain browser). */
 export function watchRepos(roots: string[]): void {
   void window.gitApi?.watchRepos?.(roots).catch(() => {});
@@ -56,6 +68,19 @@ export function onProgress(method: string, cb: (p: Progress) => void): () => voi
 /** Calls `cb` with a repository's root when it changed on disk. Returns the function that stops listening. */
 export function onRepoChanged(cb: (root: string) => void): () => void {
   return window.gitApi?.onRepoChanged?.(cb) ?? (() => {});
+}
+
+/**
+ * Asks the desktop app to watch the update folder ('' for the default) or, with on = false, to stop. Repeating it
+ * restarts a watch that ended because the folder went away. Nothing in a plain browser.
+ */
+export function watchUpdates(on: boolean, folder: string): void {
+  void window.gitApi?.watchUpdates?.(on, folder).catch(() => {});
+}
+
+/** Calls `cb` when something in the update folder changed (desktop app only). Returns the function that stops listening. */
+export function onUpdateChanged(cb: () => void): () => void {
+  return window.gitApi?.onUpdateChanged?.(cb) ?? (() => {});
 }
 
 /**

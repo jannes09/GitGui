@@ -89,6 +89,13 @@ export interface AccountProfile {
   username: string;
   name: string;
   email: string;
+  /** the browser links open in while a repository uses this account (a BrowserInfo id); none: the default browser */
+  browser?: string;
+}
+/** An installed web browser, as Windows lists it (electron/browsers.cjs) */
+export interface BrowserInfo {
+  id: string;
+  name: string;
 }
 export interface GcmStatus {
   available: boolean;

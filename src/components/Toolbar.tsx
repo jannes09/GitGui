@@ -27,7 +27,11 @@ interface Props {
   onPop: () => void;
   /** shortcut to the pull request page for the current branch; null when the remote is not GitHub / Azure DevOps */
   pr: { label: string; title: string; onClick: () => void; has: boolean } | null;
+  /** right-click on that button: Open in browser / Copy link */
+  onPrMenu: (e: React.MouseEvent) => void;
   onSettings: () => void;
+  /** a newer version that is ready to install (and not skipped): shows an Update button that opens the install dialog */
+  update: { version: string; onClick: () => void } | null;
 }
 
 function Action({
@@ -37,6 +41,7 @@ function Action({
   disabled,
   badge,
   title,
+  onContextMenu,
 }: {
   icon: IconName;
   label: string;
@@ -44,9 +49,10 @@ function Action({
   disabled?: boolean;
   badge?: number;
   title?: string;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
-    <button className="tb-action" onClick={onClick} disabled={disabled} title={title ?? label}>
+    <button className="tb-action" onClick={onClick} onContextMenu={onContextMenu} disabled={disabled} title={title ?? label}>
       <span className="tb-icon">
         <Icon name={icon} size={18} />
         {!!badge && <span className="tb-badge">{badge}</span>}
@@ -108,7 +114,7 @@ export function Toolbar(p: Props) {
           <>
             <span className="tb-sep" />
             <span className={p.pr.has ? 'tb-pr-has' : undefined}>
-              <Action icon="pr" label={p.pr.label} title={p.pr.title} onClick={p.pr.onClick} />
+              <Action icon="pr" label={p.pr.label} title={p.pr.title} onClick={p.pr.onClick} onContextMenu={p.onPrMenu} />
             </span>
           </>
         )}
@@ -116,6 +122,12 @@ export function Toolbar(p: Props) {
 
       <div className="tb-right">
         {p.busy && <span className="tb-busy">{p.busy}…</span>}
+        {p.update && (
+          <button className="tb-update" onClick={p.update.onClick} title={`Version ${p.update.version} is ready: install it now, later, or skip it`}>
+            <Icon name="update" size={15} />
+            Update {p.update.version}
+          </button>
+        )}
         <button className="tb-gear" onClick={p.onSettings} title="Settings (Ctrl+,)" aria-label="Settings">
           <Icon name="sliders" size={17} />
         </button>

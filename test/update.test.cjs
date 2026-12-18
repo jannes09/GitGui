@@ -197,3 +197,62 @@ test('an installer anywhere else gets a warning, with Cancel as the default', ()
     assert.equal(p.defaultId, 1, 'Enter cancels');
   }
 });
+
+// ---- noticing a new build while the app runs (createUpdateWatcher) ----
+
+const { createUpdateWatcher } = require('../electron/updates.cjs');
+const waitFor = async (cond, ms = 3000) => {
+  const end = Date.now() + ms;
+  while (!cond() && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return cond();
+};
+
+test('a new latest.yml in the watched folder is reported once things go quiet', async () => {
+  const dir = release();
+  let calls = 0;
+  const w = createUpdateWatcher(() => calls++, { debounceMs: 100 });
+  try {
+    assert.equal(w.set(dir), true);
+    assert.equal(w.set(dir), true, 'asking again for the same folder keeps the watch');
+    const next = bump(current, 'major');
+    fs.writeFileSync(path.join(dir, `GitGui-Setup-${next}.exe`), 'new build');
+    fs.writeFileSync(path.join(dir, 'latest.yml'), `version: ${next}\r\n`);
+    assert.ok(await waitFor(() => calls > 0), 'the change was reported');
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(calls, 1, 'a burst of writes is one change');
+  } finally {
+    w.stop();
+  }
+});
+
+test('other files in the folder, and anything after stop(), are not reported', async () => {
+  const dir = release();
+  let calls = 0;
+  const w = createUpdateWatcher(() => calls++, { debounceMs: 50 });
+  w.set(dir);
+  fs.writeFileSync(path.join(dir, 'GitGui-Setup-9.9.9.exe.blockmap'), 'x');
+  fs.mkdirSync(path.join(dir, 'win-unpacked'));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(calls, 0, 'blockmaps and the unpacked build are not a new release');
+  w.stop();
+  fs.writeFileSync(path.join(dir, 'latest.yml'), 'version: 9.9.9\r\n');
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(calls, 0);
+});
+
+test('a folder that does not exist yet is not watched, and is tried again on the next set()', async () => {
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-upd-'));
+  made.push(parent);
+  const dir = path.join(parent, 'release');
+  let calls = 0;
+  const w = createUpdateWatcher(() => calls++, { debounceMs: 50 });
+  try {
+    assert.equal(w.set(dir), false);
+    fs.mkdirSync(dir);
+    assert.equal(w.set(dir), true);
+    fs.writeFileSync(path.join(dir, 'latest.yml'), 'version: 9.9.9\r\n');
+    assert.ok(await waitFor(() => calls > 0));
+  } finally {
+    w.stop();
+  }
+});
