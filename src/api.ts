@@ -13,6 +13,7 @@ declare global {
       call: (method: string, args: object) => Promise<Reply>;
       pickFolder: (title?: string) => Promise<string | null>;
       installUpdate: (folder: string, version: string) => Promise<Reply>;
+      openLink?: (url: string, username: string | null) => Promise<boolean>;
       watchRepos?: (roots: string[]) => Promise<boolean>;
       onRepoChanged?: (cb: (root: string) => void) => () => void;
       watchUpdates?: (on: boolean, folder: string) => Promise<boolean>;
@@ -43,6 +44,15 @@ export async function call<T = void>(method: string, args: object = {}): Promise
 
 export async function pickFolder(title?: string): Promise<string | null> {
   return window.gitApi ? window.gitApi.pickFolder(title) : null;
+}
+
+/**
+ * Opens a web page in the browser chosen for this GitHub account (Settings), or the default browser. In a plain
+ * browser (npm run web) it opens a new tab there.
+ */
+export function openLink(url: string, username: string | null): void {
+  if (window.gitApi?.openLink) void window.gitApi.openLink(url, username).catch(() => {});
+  else window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 /** Asks the desktop app to watch these repositories for changes on disk (none in a plain browser). */

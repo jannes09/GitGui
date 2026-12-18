@@ -27,6 +27,8 @@ interface Props {
   onPop: () => void;
   /** shortcut to the pull request page for the current branch; null when the remote is not GitHub / Azure DevOps */
   pr: { label: string; title: string; onClick: () => void; has: boolean } | null;
+  /** right-click on that button: Open in browser / Copy link */
+  onPrMenu: (e: React.MouseEvent) => void;
   onSettings: () => void;
   /** a newer version that is ready to install (and not skipped): shows an Update button that opens the install dialog */
   update: { version: string; onClick: () => void } | null;
@@ -39,6 +41,7 @@ function Action({
   disabled,
   badge,
   title,
+  onContextMenu,
 }: {
   icon: IconName;
   label: string;
@@ -46,9 +49,10 @@ function Action({
   disabled?: boolean;
   badge?: number;
   title?: string;
+  onContextMenu?: (e: React.MouseEvent) => void;
 }) {
   return (
-    <button className="tb-action" onClick={onClick} disabled={disabled} title={title ?? label}>
+    <button className="tb-action" onClick={onClick} onContextMenu={onContextMenu} disabled={disabled} title={title ?? label}>
       <span className="tb-icon">
         <Icon name={icon} size={18} />
         {!!badge && <span className="tb-badge">{badge}</span>}
@@ -110,7 +114,7 @@ export function Toolbar(p: Props) {
           <>
             <span className="tb-sep" />
             <span className={p.pr.has ? 'tb-pr-has' : undefined}>
-              <Action icon="pr" label={p.pr.label} title={p.pr.title} onClick={p.pr.onClick} />
+              <Action icon="pr" label={p.pr.label} title={p.pr.title} onClick={p.pr.onClick} onContextMenu={p.onPrMenu} />
             </span>
           </>
         )}

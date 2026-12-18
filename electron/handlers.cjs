@@ -10,6 +10,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { parseRemoteUrl, parseCredentialOutput, listPullRequests } = require('./pullrequests.cjs');
 const updates = require('./updates.cjs');
+const browsers = require('./browsers.cjs');
 const { createProgressParser } = require('./cloneprogress.cjs');
 
 const ENV = {
@@ -214,7 +215,8 @@ async function changesLandedOn(repo, name, tip) {
 }
 
 // ---- GitHub accounts ----------------------------------------------------
-// A profile is { username, name, email }. No passwords or tokens are ever stored here:
+// A profile is { username, name, email }, plus `browser` when links for that account open in a browser of its own
+// (an id from browsers.cjs; set with accountBrowser). No passwords or tokens are ever stored here:
 // Git Credential Manager (GCM) holds the sign-ins. Switching an account sets the repository's
 // commit identity and tells GCM which GitHub account to use for this repository.
 
@@ -234,7 +236,8 @@ function cleanProfile(p) {
   if (!USERNAME_RE.test(username)) throw new Error('GitHub usernames are letters, numbers and hyphens, and cannot start with a hyphen');
   if (!name || name.length > 100 || /[\r\n\0<>]/.test(name) || name.startsWith('-')) throw new Error('Enter the name to use on commits');
   if (!EMAIL_RE.test(email) || email.length > 200 || email.startsWith('-')) throw new Error('Enter a valid email address for commits');
-  return { username, name, email };
+  const browser = typeof p.browser === 'string' && browsers.BROWSER_ID_RE.test(p.browser) ? p.browser : null;
+  return browser ? { username, name, email, browser } : { username, name, email };
 }
 
 function readProfiles() {
@@ -1335,14 +1338,33 @@ const handlers = {
     return { profiles: readProfiles(), gcm: gcmInfo, suggestion: { name: name.trim(), email: email.trim() } };
   },
 
+  // Adds or edits an account. Its browser is kept as it was: only accountBrowser changes that.
   async accountSave({ profile }) {
-    const p = cleanProfile(profile);
+    const { browser: _ignored, ...p } = cleanProfile(profile);
     const list = readProfiles();
     const i = list.findIndex((x) => sameUser(x.username, p.username));
-    if (i >= 0) list[i] = p;
+    if (i >= 0) list[i] = list[i].browser ? { ...p, browser: list[i].browser } : p;
     else list.push(p);
     writeProfiles(list);
     return list;
+  },
+
+  // The browser that links open in while a repository uses this account; null or '' for Windows' default browser.
+  async accountBrowser({ username, browser }) {
+    if (typeof username !== 'string') throw new Error('Invalid account');
+    if (browser != null && browser !== '' && (typeof browser !== 'string' || !browsers.BROWSER_ID_RE.test(browser))) throw new Error('Invalid browser');
+    const list = readProfiles();
+    const i = list.findIndex((x) => sameUser(x.username, username));
+    if (i < 0) throw new Error(`"${username}" is not a saved account`);
+    const { browser: _old, ...rest } = list[i];
+    list[i] = browser ? { ...rest, browser } : rest;
+    writeProfiles(list);
+    return list;
+  },
+
+  // The installed browsers an account can choose from (Windows only; empty elsewhere)
+  async browsersList() {
+    return (await browsers.listBrowsers()).map(({ id, name }) => ({ id, name }));
   },
 
   async accountRemove({ username }) {
@@ -1526,4 +1548,10 @@ async function call(method, args, ctx = {}) {
   }
 }
 
-module.exports = { call };
+/** The browser id chosen for a saved account (accountBrowser), or null for the default browser. For main.cjs. */
+function accountBrowserId(username) {
+  if (typeof username !== 'string' || !username) return null;
+  return readProfiles().find((x) => sameUser(x.username, username))?.browser ?? null;
+}
+
+module.exports = { call, accountBrowserId };

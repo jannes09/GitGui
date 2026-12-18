@@ -1,7 +1,7 @@
-import { useEffect, useRef } from 'react';
-import { isElectron, pickFolder } from '../api';
+import { useEffect, useRef, useState } from 'react';
+import { call, isElectron, pickFolder } from '../api';
 import { DEFAULT_MAIN_BRANCHES, DEFAULT_SETTINGS, type Settings } from '../settings';
-import type { UpdateInfo } from '../types';
+import type { AccountProfile, AccountsData, BrowserInfo, UpdateInfo } from '../types';
 import { APP_VERSION } from '../version';
 import { Icon } from '../icons';
 
@@ -26,6 +26,76 @@ function Toggle({ settings, onChange, name, label, hint }: { settings: Settings;
         {hint && <small>{hint}</small>}
       </span>
     </label>
+  );
+}
+
+/**
+ * Which browser each saved GitHub account's links open in. Kept with the account (accounts.json), not with these
+ * settings, and only in the desktop app: in a plain browser links open there anyway.
+ */
+function AccountBrowsers() {
+  const [profiles, setProfiles] = useState<AccountProfile[] | null>(null);
+  const [browsers, setBrowsers] = useState<BrowserInfo[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    Promise.all([call<AccountsData>('accountsList'), call<BrowserInfo[]>('browsersList')]).then(
+      ([a, b]) => {
+        if (!live) return;
+        setProfiles(a.profiles);
+        setBrowsers(b);
+      },
+      (e) => live && setError((e as Error).message),
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  const choose = async (username: string, browser: string) => {
+    try {
+      setProfiles(await call<AccountProfile[]>('accountBrowser', { username, browser: browser || null }));
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
+  return (
+    <div className="set-group">
+      <small className="set-hint">
+        Pull requests and the other pages GitGui opens use the browser chosen for the repository&apos;s GitHub account (the account button in the
+        toolbar), so they open where that account is signed in. Signing in to an account still uses Windows&apos; default browser.
+      </small>
+      {error && (
+        <p className="set-status bad" role="alert">
+          {error}
+        </p>
+      )}
+      {profiles === null ? (
+        !error && <small className="set-hint">Looking…</small>
+      ) : profiles.length === 0 ? (
+        <small className="set-hint">No saved GitHub accounts yet. Add one from the account button in the toolbar.</small>
+      ) : (
+        profiles.map((p) => (
+          <label key={p.username} className="set-browser">
+            <span className="set-browser-name">
+              {p.username}
+              <small>{p.name}</small>
+            </span>
+            <select value={p.browser ?? ''} onChange={(e) => void choose(p.username, e.target.value)} aria-label={`Browser for ${p.username}`}>
+              <option value="">Default browser</option>
+              {browsers.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+              {/* chosen once, since uninstalled: its links use the default browser until another is picked */}
+              {p.browser && !browsers.some((b) => b.id === p.browser) && <option value={p.browser}>{p.browser} (not installed)</option>}
+            </select>
+          </label>
+        ))
+      )}
+    </div>
   );
 }
 
@@ -116,6 +186,13 @@ export function SettingsDialog({ settings, onChange, onClose, update, checkingUp
             hint="Read only. Uses the login Git Credential Manager already holds for that host, and only talks to the host's own API. Turn off to stop all lookups; badges and the PR button then disappear."
           />
         </div>
+
+        {isElectron && (
+          <>
+            <h4 className="set-title">Browser for links</h4>
+            <AccountBrowsers />
+          </>
+        )}
 
         <h4 className="set-title">Profile pictures</h4>
         <div className="set-group">

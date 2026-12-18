@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const handlers = require('./handlers.cjs');
 const updates = require('./updates.cjs');
+const browsers = require('./browsers.cjs');
 const { createRepoWatcher } = require('./watcher.cjs');
 const { splashHtml } = require('./splash-page.cjs');
 const { makeIsTrusted, samePath } = require('./trust.cjs');
@@ -228,6 +229,18 @@ ipcMain.handle('git:call', (event, method, args) => {
     if (!event.sender.isDestroyed()) event.sender.send('git:progress', method, p);
   };
   return handlers.call(method, args, { progress });
+});
+
+// Opens a web page from the app (a pull request, Create PR) in the browser chosen for the repository's GitHub
+// account, or Windows' default browser when none is chosen or it is not installed any more.
+ipcMain.handle('link:open', async (event, url, username) => {
+  if (!isTrusted(event.senderFrame ? event.senderFrame.url : '')) return false;
+  const link = browsers.webLink(url);
+  if (!link) return false;
+  const id = handlers.accountBrowserId(username);
+  if (id && (await browsers.openInBrowser(id, link))) return true;
+  await shell.openExternal(link);
+  return true;
 });
 
 ipcMain.handle('dialog:pickFolder', async (event, title) => {
